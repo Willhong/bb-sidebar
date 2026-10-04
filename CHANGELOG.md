@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Add an optional **Hide threads while working** setting. Running, unpinned threads, including parents whose sub-threads are running, move into a collapsed Working shelf and return to Active when they finish, ask a question, or have an unread result.
+
 ## [0.2.19] - 2026-09-30
 
 ### Fixed

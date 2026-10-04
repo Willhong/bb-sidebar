@@ -19,6 +19,7 @@ A stable thread list for [bb](https://github.com/get-bb/bb). Threads stay where 
 - Live status, branch, pull request, and provider details
 - Workspace port discovery, hover-card details, and optional browser links
 - Configurable inactive-thread and automatic cleanup rules
+- Optional Working shelf that hides running threads, including parents of running sub-threads, until they finish or need you, inspired by T3 Code's "Hide threads while working"
 - Native bb navigation, split, rename, archive, and delete flows
 - Project submenu on thread cards for settings, rename, local paths, and removal
 - Regenerate a thread title from its last three accepted user messages

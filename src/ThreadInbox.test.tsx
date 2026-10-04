@@ -53,6 +53,7 @@ const defaultSidebarSettings = {
   autoSettleInactive: true,
   autoSettleAfterDays: 3,
   autoSettleOnMerge: true,
+  hideWorkingThreads: false,
 };
 
 function thread(
@@ -434,12 +435,16 @@ describe("sidebar settings", () => {
     fireEvent.click(
       screen.getByRole("switch", { name: "Show running children" }),
     );
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Hide threads while working" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(saved).toEqual({
         ...defaultSidebarSettings,
         snoozePresets: "15m, Lunch=3h",
         showRunningChildrenWhenCollapsed: false,
+        hideWorkingThreads: true,
       }),
     );
   });
@@ -2387,6 +2392,147 @@ describe("ThreadInbox", () => {
     });
     await waitFor(() => expect(screen.queryByRole("region", { name: "Inactive" })).toBeNull());
     expect(screen.getByRole("link", { name: "A thread" })).toBeDefined();
+  });
+
+  it("moves running threads into a collapsed Working shelf when enabled", async () => {
+    const running = {
+      workflows: 0,
+      backgroundAgents: 0,
+      backgroundCommands: 0,
+      planMode: 0,
+      goals: 0,
+    };
+    renderSlot(inbox, listProps, {
+      sidebarThreads: {
+        status: "ready",
+        threads: [
+          thread({ id: "idle", title: "Idle work", createdAt: 4 }),
+          thread({
+            id: "running",
+            title: "Running work",
+            indicator: "runtime",
+            createdAt: 3,
+          }),
+          thread({
+            id: "asking",
+            title: "Asking work",
+            indicator: "waiting-for-input",
+            hasPendingInteraction: true,
+            activity: { ...running, workflows: 1 },
+            createdAt: 2,
+          }),
+          thread({
+            id: "pinned-running",
+            title: "Pinned running work",
+            indicator: "runtime",
+            isPinned: true,
+            createdAt: 1,
+          }),
+        ],
+        projects: [{ id: "proj_1", name: "bb", isPersonal: false }],
+      },
+      rpc: {
+        getSidebarSettings: () => ({
+          ...defaultSidebarSettings,
+          inactiveThreadsEnabled: false,
+          hideWorkingThreads: true,
+        }),
+        listLifecycle: () => ({ rows: [] }),
+      },
+    });
+
+    const working = await screen.findByRole("region", { name: "Working" });
+    const active = screen.getByRole("region", { name: "Active" });
+    expect(within(working).getByText("Working (1)")).toBeDefined();
+    expect(within(working).queryByText("Running work")).toBeNull();
+    expect(within(active).getByText("Idle work")).toBeDefined();
+    expect(within(active).getByText("Asking work")).toBeDefined();
+    expect(within(active).queryByText("Running work")).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Pinned" })).getByText(
+        "Pinned running work",
+      ),
+    ).toBeDefined();
+
+    fireEvent.click(within(working).getByRole("button", { expanded: false }));
+    expect(within(working).getByText("Running work")).toBeDefined();
+  });
+
+  it("moves a parent into Working while only its sub-threads run", async () => {
+    renderSlot(inbox, listProps, {
+      sidebarThreads: {
+        status: "ready",
+        threads: [
+          thread({ id: "busy-parent", title: "Busy parent", createdAt: 4 }),
+          thread({
+            id: "busy-child",
+            title: "Busy child",
+            parentThreadId: "busy-parent",
+            indicator: "runtime",
+            createdAt: 3,
+          }),
+          thread({ id: "asking-parent", title: "Asking parent", createdAt: 2 }),
+          thread({
+            id: "running-child",
+            title: "Running child",
+            parentThreadId: "asking-parent",
+            indicator: "runtime",
+            createdAt: 1,
+          }),
+          thread({
+            id: "asking-child",
+            title: "Asking child",
+            parentThreadId: "asking-parent",
+            indicator: "waiting-for-input",
+            hasPendingInteraction: true,
+            createdAt: 0,
+          }),
+        ],
+        projects: [{ id: "proj_1", name: "bb", isPersonal: false }],
+      },
+      rpc: {
+        getSidebarSettings: () => ({
+          ...defaultSidebarSettings,
+          inactiveThreadsEnabled: false,
+          hideWorkingThreads: true,
+        }),
+        listLifecycle: () => ({ rows: [] }),
+      },
+    });
+
+    const working = await screen.findByRole("region", { name: "Working" });
+    const active = screen.getByRole("region", { name: "Active" });
+    expect(within(working).getByText("Working (1)")).toBeDefined();
+    expect(within(active).getByText("Asking parent")).toBeDefined();
+    expect(within(active).queryByText("Busy parent")).toBeNull();
+
+    fireEvent.click(within(working).getByRole("button", { expanded: false }));
+    expect(within(working).getByText("Busy parent")).toBeDefined();
+  });
+
+  it("keeps running threads in Active when hiding is off", async () => {
+    renderSlot(inbox, listProps, {
+      sidebarThreads: {
+        status: "ready",
+        threads: [
+          thread({ id: "running", title: "Running work", indicator: "runtime" }),
+        ],
+        projects: [{ id: "proj_1", name: "bb", isPersonal: false }],
+      },
+      rpc: {
+        getSidebarSettings: () => defaultSidebarSettings,
+        listLifecycle: () => ({ rows: [] }),
+      },
+    });
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("region", { name: "Active" })).getByText(
+          "Running work",
+        ),
+      ).toBeDefined(),
+    );
+    expect(screen.queryByRole("region", { name: "Working" })).toBeNull();
   });
 
   it("reorders inbox threads with the keyboard and persists the full order", async () => {

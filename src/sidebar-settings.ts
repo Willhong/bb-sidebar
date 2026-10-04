@@ -8,6 +8,7 @@ export interface SidebarSettingsValues {
   autoSettleInactive: boolean;
   autoSettleAfterDays: number;
   autoSettleOnMerge: boolean;
+  hideWorkingThreads: boolean;
 }
 
 import { safeSetItem } from "./lib/safe-storage";
@@ -20,6 +21,7 @@ export const DEFAULT_SIDEBAR_SETTINGS: SidebarSettingsValues = {
   autoSettleInactive: true,
   autoSettleAfterDays: 3,
   autoSettleOnMerge: true,
+  hideWorkingThreads: false,
 };
 
 const SIDEBAR_SETTINGS_CACHE_KEY = "bb-sidebar:settings-cache:v1";
@@ -37,7 +39,8 @@ function readStoredSidebarSettings(): SidebarSettingsValues | null {
       typeof value.showRunningChildrenWhenCollapsed !== "boolean" ||
       typeof value.autoSettleInactive !== "boolean" ||
       typeof value.autoSettleAfterDays !== "number" ||
-      typeof value.autoSettleOnMerge !== "boolean"
+      typeof value.autoSettleOnMerge !== "boolean" ||
+      typeof value.hideWorkingThreads !== "boolean"
     ) {
       return null;
     }

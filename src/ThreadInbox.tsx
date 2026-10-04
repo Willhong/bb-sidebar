@@ -33,6 +33,7 @@ import { ThreadCard, type ThreadReorderControls } from "./ThreadCard";
 import { SlimRow } from "./SlimRow";
 import { SearchResults } from "./SearchResults";
 import { childThreadsByParent } from "./ChildThreadList";
+import { childSubtree } from "./child-status";
 import { useLifecycle, type LifecycleApi } from "./useLifecycle";
 import { usePinnedReorder } from "./usePinnedReorder";
 import { useInboxReorder } from "./useInboxReorder";
@@ -60,6 +61,7 @@ import {
 } from "./pinned-order";
 import {
   DEFAULT_SNOOZE_PRESET_CONFIG,
+  isWorkingWithoutAttention,
   parseConfiguredSnoozePresets,
   type ConfiguredSnoozePreset,
 } from "./lifecycle";
@@ -234,6 +236,7 @@ interface ShelfExpansionState {
   active: boolean;
   pinned: boolean;
   inactive: boolean;
+  working: boolean;
   parked: boolean;
   snoozed: boolean;
   settled: boolean;
@@ -243,6 +246,7 @@ const DEFAULT_SHELF_EXPANSION: ShelfExpansionState = {
   active: true,
   pinned: true,
   inactive: false,
+  working: false,
   parked: false,
   snoozed: false,
   settled: false,
@@ -259,6 +263,7 @@ function readShelfExpansion(): ShelfExpansionState {
       // Pinned became independently collapsible after the first stored shape.
       pinned: parsed.pinned !== false,
       inactive: parsed.inactive === true,
+      working: parsed.working === true,
       parked: parsed.parked === true,
       snoozed: parsed.snoozed === true,
       settled: parsed.settled === true,
@@ -412,6 +417,9 @@ export function ThreadInbox({
         ? legacySettings.inactiveAfterHours
         : String(DEFAULT_INACTIVE_AFTER_HOURS),
   );
+  const hideWorkingThreads =
+    sidebarSettings?.hideWorkingThreads ??
+    DEFAULT_SIDEBAR_SETTINGS.hideWorkingThreads;
   const [scope, setScope] = useState<string>(ALL_PROJECTS);
   useEffect(() => {
     setScope((current) => reconcileProjectScope(current, projects));
@@ -526,6 +534,7 @@ export function ThreadInbox({
     pinnedBase,
     inboxBase,
     inactiveBase,
+    workingBase,
     allPinnedBase,
     allInboxBase,
     parked,
@@ -554,8 +563,20 @@ export function ThreadInbox({
     const split = partitionPinned(active);
     const activeUnpinned: typeof split.inbox = [];
     const inactive: typeof split.inbox = [];
+    const working: typeof split.inbox = [];
     for (const thread of split.inbox) {
-      if (isInactiveThread(thread, now, inactiveAfterHours)) {
+      if (
+        hideWorkingThreads &&
+        isWorkingWithoutAttention(
+          thread,
+          childSubtree(
+            childrenByParentId.get(thread.id) ?? [],
+            childrenByParentId,
+          ),
+        )
+      ) {
+        working.push(thread);
+      } else if (isInactiveThread(thread, now, inactiveAfterHours)) {
         inactive.push(thread);
       } else {
         activeUnpinned.push(thread);
@@ -567,6 +588,7 @@ export function ThreadInbox({
       pinnedBase: split.pinned,
       inboxBase: sortByCreatedAtDescending(activeUnpinned),
       inactiveBase: sortByCreatedAtDescending(inactive),
+      workingBase: sortByCreatedAtDescending(working),
       // Keep a global order behind project-scoped and parked views. Child and
       // parked rows are included because they can become visible later; a
       // reorder elsewhere must not silently discard their old slot.
@@ -580,7 +602,15 @@ export function ThreadInbox({
       ),
       settled: sortSettledThreads(onSettledShelf, lifecycle.settledAtFor),
     };
-  }, [inactiveAfterHours, lifecycle, now, scope, threads]);
+  }, [
+    childrenByParentId,
+    hideWorkingThreads,
+    inactiveAfterHours,
+    lifecycle,
+    now,
+    scope,
+    threads,
+  ]);
 
   const pinnedReorder = usePinnedReorder(allPinnedBase);
   const inboxReorder = useInboxReorder(allInboxBase);
@@ -631,6 +661,10 @@ export function ThreadInbox({
     () => orderPinnedThreads(inactiveBase, inboxReorder.ids),
     [inactiveBase, inboxReorder.ids],
   );
+  const working = useMemo(
+    () => orderPinnedThreads(workingBase, inboxReorder.ids),
+    [workingBase, inboxReorder.ids],
+  );
   const visiblePinned = useMemo(
     () =>
       visibleShelfThreads(
@@ -652,6 +686,15 @@ export function ThreadInbox({
         activeListThreadId,
       ),
     [activeListThreadId, expandedShelves.inactive, inactive],
+  );
+  const visibleWorking = useMemo(
+    () =>
+      visibleShelfThreads(
+        working,
+        expandedShelves.working,
+        activeListThreadId,
+      ),
+    [activeListThreadId, expandedShelves.working, working],
   );
   const sortedVisibleInbox = useMemo(
     () => sortActiveThreads(visibleInbox, activeSortMode),
@@ -1058,11 +1101,11 @@ export function ThreadInbox({
   const wokeThreadIds = useMemo(
     () =>
       new Set(
-        [...pinned, ...inbox, ...inactive]
+        [...pinned, ...inbox, ...inactive, ...working]
           .filter((thread) => lifecycle.wokeFor(thread))
           .map((thread) => thread.id),
       ),
-    [inactive, inbox, lifecycle, pinned],
+    [inactive, inbox, lifecycle, pinned, working],
   );
 
   const parkActiveThread = async (
@@ -1291,6 +1334,26 @@ export function ThreadInbox({
               inbox.length === 0 &&
               inactive.length === 0 ? (
                 <ActiveEmptyState />
+              ) : null}
+              {working.length > 0 ? (
+                <CollapsibleShelf
+                  label="Working"
+                  icon="Loading"
+                  count={working.length}
+                  expanded={expandedShelves.working}
+                  onToggle={() =>
+                    setExpandedShelves((current) => ({
+                      ...current,
+                      working: !current.working,
+                    }))
+                  }
+                >
+                  <Shelf label={null}>
+                    {visibleWorking.map((thread) =>
+                      renderActiveThread(thread, "inbox", false),
+                    )}
+                  </Shelf>
+                </CollapsibleShelf>
               ) : null}
               <CompactShelf
                 label="Snoozed"

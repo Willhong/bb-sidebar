@@ -163,6 +163,7 @@ describe("lifecycle RPC", () => {
       autoSettleInactive: true,
       autoSettleAfterDays: 3,
       autoSettleOnMerge: true,
+      hideWorkingThreads: false,
     });
     await expect(
       harness.behavior.callRpc("updateSidebarSettings", {
@@ -173,6 +174,7 @@ describe("lifecycle RPC", () => {
         autoSettleInactive: false,
         autoSettleAfterDays: 7,
         autoSettleOnMerge: false,
+        hideWorkingThreads: true,
       }),
     ).resolves.toEqual({
       snoozePresets: "10m, 4h",
@@ -182,6 +184,7 @@ describe("lifecycle RPC", () => {
       autoSettleInactive: false,
       autoSettleAfterDays: 7,
       autoSettleOnMerge: false,
+      hideWorkingThreads: true,
     });
     expect(harness.inspection.realtimeSignals).toContainEqual({
       channel: "sidebar-settings",
@@ -204,6 +207,7 @@ describe("lifecycle RPC", () => {
         autoSettleInactive: true,
         autoSettleAfterDays: 3,
         autoSettleOnMerge: true,
+        hideWorkingThreads: false,
       }),
     ).rejects.toThrow("rpc input validation failed");
     await expect(
@@ -245,6 +249,7 @@ describe("lifecycle RPC", () => {
       autoSettleInactive: false,
       autoSettleAfterDays: 14,
       autoSettleOnMerge: false,
+      hideWorkingThreads: false,
     });
   });
 
@@ -1144,6 +1149,7 @@ describe("automatic settle evaluation", () => {
         autoSettleInactive: false,
         autoSettleAfterDays: 3,
         autoSettleOnMerge: false,
+        hideWorkingThreads: false,
       }),
     ).resolves.toMatchObject({ autoSettleInactive: false });
 

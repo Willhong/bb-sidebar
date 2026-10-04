@@ -1,4 +1,5 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
+import { childStatusSummary } from "./child-status";
 
 /**
  * The parked / settled / snoozed lifecycle, as pure functions over stored rows.
@@ -83,6 +84,32 @@ export function isThreadWorking(thread: PluginSidebarThread): boolean {
     thread.indicator === "runtime" ||
     thread.indicator === "working-draft"
   );
+}
+
+/**
+ * Whether a row is only running, with nothing for the user yet.
+ *
+ * The row counts as running when the thread itself or any thread in its
+ * subtree is working. A question, an approval, a failure, or an unread result
+ * anywhere in that subtree is the user's turn, so the row stays in Active even
+ * while other work continues.
+ */
+export function isWorkingWithoutAttention(
+  thread: PluginSidebarThread,
+  subtree: readonly PluginSidebarThread[] = [],
+): boolean {
+  if (
+    thread.hasPendingInteraction ||
+    thread.isUnread ||
+    thread.indicator === "waiting-for-input"
+  ) {
+    return false;
+  }
+  const children = childStatusSummary(subtree);
+  if (children.failed > 0 || children.needsYou > 0 || children.done > 0) {
+    return false;
+  }
+  return isThreadWorking(thread) || children.working > 0;
 }
 
 /** Whether a sidebar thread is idle enough for archive and parking actions. */

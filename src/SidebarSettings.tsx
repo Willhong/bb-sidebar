@@ -320,6 +320,16 @@ export function SidebarSettings() {
             }
           />
         </SettingRow>
+        <SettingRow
+          title="Hide threads while working"
+          description="Move running, unpinned threads, including parents of running sub-threads, into a collapsed Working shelf. They return to Active when they finish or need you."
+        >
+          <Switch
+            label="Hide threads while working"
+            checked={draft.hideWorkingThreads}
+            onChange={(checked) => update("hideWorkingThreads", checked)}
+          />
+        </SettingRow>
       </SettingsGroup>
 
       <SettingsGroup

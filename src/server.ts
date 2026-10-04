@@ -89,6 +89,8 @@ const migrations = [
   `ALTER TABLE thread_lifecycle ADD COLUMN parked_at INTEGER`,
   `ALTER TABLE sidebar_settings
      ADD COLUMN active_sort_mode TEXT NOT NULL DEFAULT 'manual'`,
+  `ALTER TABLE sidebar_settings
+     ADD COLUMN hide_working_threads INTEGER NOT NULL DEFAULT 0`,
 ];
 
 export interface StoredLifecycleRow {
@@ -121,6 +123,7 @@ interface SidebarSettingsDbRow {
   auto_settle_inactive: number;
   auto_settle_after_days: number;
   auto_settle_on_merge: number;
+  hide_working_threads: number;
 }
 
 const threadIdSchema = z.object({ threadId: z.string().trim().min(1) });
@@ -172,6 +175,7 @@ const sidebarSettingsSchema = z
     autoSettleInactive: z.boolean(),
     autoSettleAfterDays: z.number().int().min(1).max(90),
     autoSettleOnMerge: z.boolean(),
+    hideWorkingThreads: z.boolean(),
   })
   .strict();
 // The sidebar's `ActiveSortMode` restated at the wire boundary, because the
@@ -465,7 +469,8 @@ export default async function plugin(bb: BbPluginApi) {
         `SELECT snooze_presets, inactive_threads_enabled,
                 inactive_after_hours, show_running_children_when_collapsed,
                 auto_settle_inactive,
-                auto_settle_after_days, auto_settle_on_merge
+                auto_settle_after_days, auto_settle_on_merge,
+                hide_working_threads
            FROM sidebar_settings
           WHERE id = 1`,
       )
@@ -480,6 +485,7 @@ export default async function plugin(bb: BbPluginApi) {
           autoSettleInactive: row.auto_settle_inactive === 1,
           autoSettleAfterDays: row.auto_settle_after_days,
           autoSettleOnMerge: row.auto_settle_on_merge === 1,
+          hideWorkingThreads: row.hide_working_threads === 1,
         }
       : { ...DEFAULT_SIDEBAR_SETTINGS };
   };
@@ -489,8 +495,9 @@ export default async function plugin(bb: BbPluginApi) {
          id, snooze_presets, inactive_threads_enabled,
          inactive_after_hours, show_running_children_when_collapsed,
          auto_settle_inactive,
-         auto_settle_after_days, auto_settle_on_merge
-       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+         auto_settle_after_days, auto_settle_on_merge,
+         hide_working_threads
+       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          snooze_presets = excluded.snooze_presets,
          inactive_threads_enabled = excluded.inactive_threads_enabled,
@@ -499,7 +506,8 @@ export default async function plugin(bb: BbPluginApi) {
            excluded.show_running_children_when_collapsed,
          auto_settle_inactive = excluded.auto_settle_inactive,
          auto_settle_after_days = excluded.auto_settle_after_days,
-         auto_settle_on_merge = excluded.auto_settle_on_merge`,
+         auto_settle_on_merge = excluded.auto_settle_on_merge,
+         hide_working_threads = excluded.hide_working_threads`,
     ).run(
       values.snoozePresets,
       values.inactiveThreadsEnabled ? 1 : 0,
@@ -508,6 +516,7 @@ export default async function plugin(bb: BbPluginApi) {
       values.autoSettleInactive ? 1 : 0,
       values.autoSettleAfterDays,
       values.autoSettleOnMerge ? 1 : 0,
+      values.hideWorkingThreads ? 1 : 0,
     );
   };
 
@@ -589,6 +598,7 @@ export default async function plugin(bb: BbPluginApi) {
           typeof values.autoSettleOnMerge === "boolean"
             ? values.autoSettleOnMerge
             : DEFAULT_SIDEBAR_SETTINGS.autoSettleOnMerge,
+        hideWorkingThreads: DEFAULT_SIDEBAR_SETTINGS.hideWorkingThreads,
       });
       if (hasLegacyValues && migrated.success) {
         writeSidebarSettings(migrated.data);
