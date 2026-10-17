@@ -2661,6 +2661,21 @@ describe("ThreadInbox", () => {
     );
   });
 
+  it("pins an unpinned row from the hover action beside Snooze", async () => {
+    const rendered = render([thread({ id: "loose", title: "Loose work" })]);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Pin Loose work" }),
+    );
+    await waitFor(() =>
+      expect(rendered.sidebarActionCalls).toContainEqual({
+        method: "setPinned",
+        threadId: "loose",
+        pinned: true,
+      }),
+    );
+  });
+
   it("keeps policy-settled pinned rows active but respects manual settle", async () => {
     const now = Date.now();
     renderSlot(inbox, listProps, {

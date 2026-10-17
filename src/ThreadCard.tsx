@@ -113,19 +113,25 @@ export function ThreadCard({
         : "active";
 
   const showParkActions = !isWoke && canPark && snoozePresets.length > 0;
-  const unpinButton = thread.isPinned ? (
-    <Tooltip label="Unpin thread">
+  // The hover actions offer Pin as well as Unpin; elsewhere only a pinned
+  // row needs the button, to take it back out of the Pinned shelf.
+  const pinButton = thread.isPinned || showParkActions ? (
+    <Tooltip label={thread.isPinned ? "Unpin thread" : "Pin thread"}>
       <button
         type="button"
-        aria-label={`Unpin ${threadDisplayTitle(thread)}`}
+        aria-label={`${thread.isPinned ? "Unpin" : "Pin"} ${threadDisplayTitle(thread)}`}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          void actions.setPinned(thread.id, false).catch((error) => {
-            toast.error("Could not unpin thread", {
-              description:
-                error instanceof Error ? error.message : undefined,
-            });
+          const pinned = !thread.isPinned;
+          void actions.setPinned(thread.id, pinned).catch((error) => {
+            toast.error(
+              pinned ? "Could not pin thread" : "Could not unpin thread",
+              {
+                description:
+                  error instanceof Error ? error.message : undefined,
+              },
+            );
           });
         }}
         className={cn(
@@ -134,7 +140,7 @@ export function ThreadCard({
             "pointer-events-auto opacity-0 transition-opacity duration-150 ease-out focus-visible:opacity-100 group-hover/card:opacity-100 motion-reduce:transition-none",
         )}
       >
-        <Icon name="PinOff" className="size-3.5" />
+        <Icon name={thread.isPinned ? "PinOff" : "Pin"} className="size-3.5" />
       </button>
     </Tooltip>
   ) : null;
@@ -224,7 +230,7 @@ export function ThreadCard({
             </span>
             {isWoke ? (
               <span className={cn(STATUS_SLOT_CLASS, "w-auto min-w-20 gap-0.5")}>
-                {unpinButton}
+                {pinButton}
                 <Tooltip label="Dismiss Woke marker">
                   <button
                     type="button"
@@ -258,7 +264,7 @@ export function ThreadCard({
                     isSnoozeOpen && "opacity-0",
                   )}
                 >
-                  {!showParkActions ? unpinButton : null}
+                  {!showParkActions ? pinButton : null}
                   <StatusOrTime thread={thread} now={now} />
                 </span>
                 {showParkActions ? (
@@ -268,7 +274,7 @@ export function ThreadCard({
                       isSnoozeOpen && "pointer-events-auto opacity-100",
                     )}
                   >
-                    {unpinButton}
+                    {pinButton}
                     <SnoozeSelect
                       label="Snooze thread"
                       snoozePresets={snoozePresets}
