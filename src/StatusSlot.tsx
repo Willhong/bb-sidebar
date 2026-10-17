@@ -3,7 +3,7 @@ import type {
   PluginSidebarThreadIndicator,
 } from "@get-bb/plugin-sdk/app";
 import { cn } from "./lib/utils";
-import { relativeTimeLabel } from "./relative-time";
+import { relativeTimeLabel, threadAgeTimestamp } from "./relative-time";
 import { useWorkingSinceContext } from "./useWorkingSince";
 import { statusWithDuration } from "./working-since";
 
@@ -63,7 +63,7 @@ export function StatusOrTime({
   }
   return (
     <span className="tabular-nums text-2xs text-muted-foreground">
-      {relativeTimeLabel(thread.updatedAt, now)}
+      {relativeTimeLabel(threadAgeTimestamp(thread), now)}
     </span>
   );
 }

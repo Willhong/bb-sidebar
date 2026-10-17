@@ -7,6 +7,10 @@
 - Add an optional **Hide threads while working** setting. Running, unpinned threads, including parents whose sub-threads are running, move into a collapsed Working shelf and return to Active when they finish, ask a question, or have an unread result.
 - Add a Pin button beside Snooze in each card's hover actions, so a thread can be pinned without the context menu. Pinned cards show Unpin in the same place.
 
+### Fixed
+
+- Keep a card's age, the Recent activity order, and the Inactive shelf from treating pin, unpin, or mark read as new activity. They now follow when the agent last finished a turn; running work and waiting questions count as current.
+
 ## [0.2.19] - 2026-09-30
 
 ### Fixed

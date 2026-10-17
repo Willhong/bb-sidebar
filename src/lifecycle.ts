@@ -73,7 +73,9 @@ export function canPark(signals: ThreadActivitySignals): boolean {
 }
 
 /** Any live work at all, which blocks parking and wakes a parked thread. */
-export function isThreadWorking(thread: PluginSidebarThread): boolean {
+export function isThreadWorking(
+  thread: Pick<PluginSidebarThread, "activity" | "indicator">,
+): boolean {
   const { activity } = thread;
   return (
     activity.workflows > 0 ||

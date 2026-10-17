@@ -68,6 +68,7 @@ import {
 import {
   DEFAULT_INACTIVE_AFTER_HOURS,
   isInactiveThread,
+  lastActivityAt,
   parseInactiveAfterHours,
 } from "./inactive";
 import {
@@ -312,12 +313,14 @@ function groupActiveThreadsByProject(
 function sortActiveThreads(
   threads: readonly PluginSidebarThread[],
   mode: ActiveSortMode,
+  now: number,
 ): PluginSidebarThread[] {
   if (mode !== "activity" && mode !== "created") return [...threads];
-  const primaryKey = mode === "activity" ? "updatedAt" : "createdAt";
+  const primary = (thread: PluginSidebarThread) =>
+    mode === "activity" ? lastActivityAt(thread, now) : thread.createdAt;
   return [...threads].sort(
     (left, right) =>
-      right[primaryKey] - left[primaryKey] ||
+      primary(right) - primary(left) ||
       right.updatedAt - left.updatedAt ||
       right.createdAt - left.createdAt,
   );
@@ -697,8 +700,8 @@ export function ThreadInbox({
     [activeListThreadId, expandedShelves.working, working],
   );
   const sortedVisibleInbox = useMemo(
-    () => sortActiveThreads(visibleInbox, activeSortMode),
-    [activeSortMode, visibleInbox],
+    () => sortActiveThreads(visibleInbox, activeSortMode, now),
+    [activeSortMode, now, visibleInbox],
   );
   const inboxProjectGroups = useMemo(
     () =>
@@ -717,9 +720,9 @@ export function ThreadInbox({
         ? groupActiveThreadsByProject([], inbox, projectNameById).flatMap(
             (group) => group.entries.map((entry) => entry.thread),
           )
-        : sortActiveThreads(inbox, activeSortMode)),
+        : sortActiveThreads(inbox, activeSortMode, now)),
     ],
-    [activeSortMode, inbox, pinned, projectNameById],
+    [activeSortMode, inbox, now, pinned, projectNameById],
   );
   const settleCandidatesRef = useRef(settleCandidates);
   settleCandidatesRef.current = settleCandidates;

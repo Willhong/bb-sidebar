@@ -778,18 +778,18 @@ describe("ThreadInbox", () => {
           thread({
             id: "recent",
             title: "Recent work",
-            updatedAt: now - 60 * 60 * 1_000,
+            latestAttentionAt: now - 60 * 60 * 1_000,
           }),
           thread({
             id: "stale",
             title: "Stale work",
-            updatedAt: now - 7 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 7 * 60 * 60 * 1_000,
           }),
           thread({
             id: "stale-pin",
             title: "Pinned old work",
             isPinned: true,
-            updatedAt: now - 7 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 7 * 60 * 60 * 1_000,
           }),
         ],
         projects: [{ id: "proj_1", name: "bb", isPersonal: false }],
@@ -853,12 +853,12 @@ describe("ThreadInbox", () => {
           thread({
             id: "seven-hours",
             title: "Seven hours old",
-            updatedAt: now - 7 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 7 * 60 * 60 * 1_000,
           }),
           thread({
             id: "nine-hours",
             title: "Nine hours old",
-            updatedAt: now - 9 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 9 * 60 * 60 * 1_000,
           }),
         ],
         projects: [{ id: "proj_1", name: "bb", isPersonal: false }],
@@ -2194,13 +2194,13 @@ describe("ThreadInbox", () => {
             id: "a",
             title: "Inbox A",
             createdAt: 3,
-            updatedAt: now - 60 * 60 * 1_000,
+            latestAttentionAt: now - 60 * 60 * 1_000,
           }),
           thread({
             id: "b",
             title: "Inbox B",
             createdAt: 2,
-            updatedAt: now - 60 * 60 * 1_000,
+            latestAttentionAt: now - 60 * 60 * 1_000,
           }),
           // Inactive, so it holds a slot in the saved order without being a
           // drop target. That is what makes a stale base observable.
@@ -2208,7 +2208,7 @@ describe("ThreadInbox", () => {
             id: "z",
             title: "Inbox Z",
             createdAt: 1,
-            updatedAt: now - 7 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 7 * 60 * 60 * 1_000,
           }),
         ],
         projects: [{ id: "proj_1", name: "bb", isPersonal: false }],
@@ -3270,11 +3270,11 @@ describe("parking threads", () => {
       sidebarThreads: {
         status: "ready" as const,
         threads: [
-          thread({ id: "thr_active", title: "Active work", updatedAt: now }),
+          thread({ id: "thr_active", title: "Active work", latestAttentionAt: now }),
           thread({
             id: "thr_inactive",
             title: "Inactive work",
-            updatedAt: now - 7 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 7 * 60 * 60 * 1_000,
           }),
           thread({ id: "thr_done", title: "Finished work" }),
           thread({ id: "thr_later", title: "Later work" }),
@@ -4582,9 +4582,15 @@ describe("card metadata", () => {
 
   // Not exactly 3h: the card's clock is quantized to the minute, so a
   // timestamp sitting on a bucket boundary legitimately reads one unit lower.
-  it("shows how long ago the thread was touched", async () => {
+  it("shows how long ago the thread last finished a turn", async () => {
     render([
-      thread({ id: "thr_t", updatedAt: Date.now() - (3 * 3_600_000 + 60_000) }),
+      thread({
+        id: "thr_t",
+        latestAttentionAt: Date.now() - (3 * 3_600_000 + 60_000),
+        // Pinning bumps updatedAt; the age must not jump to "now".
+        isPinned: true,
+        updatedAt: Date.now(),
+      }),
     ]);
     expect(await screen.findByText("3h")).toBeDefined();
   });
@@ -4667,7 +4673,7 @@ describe("card metadata", () => {
       thread({
         id: "thr_new",
         indicator: "something-bb-ships-later" as never,
-        updatedAt: Date.now() - (3 * 3_600_000 + 60_000),
+        latestAttentionAt: Date.now() - (3 * 3_600_000 + 60_000),
       }),
     ]);
     expect(await screen.findByText("3h")).toBeDefined();
