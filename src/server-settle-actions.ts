@@ -1,3 +1,4 @@
+import { createServerPokemonCatch } from "./server-pokemon-catch";
 import type { ServerContext, ServerHandlers } from "./server-context";
 import type { createServerLifecycle, StoredLifecycleRow, CleanupThread } from "./server-lifecycle";
 import type { createServerSettleCleanup } from "./server-settle-cleanup";
@@ -27,6 +28,7 @@ export function createServerSettleActions(
     settleTree,
     wakeAncestors,
   } = lifecycle;
+  const notifyPokemonCatch = createServerPokemonCatch(ctx);
   const { reclaimThreadResources, cleanupError } = cleanup;
   // Undo belongs to one completed action, not to a later Return to Active.
   // Toasts are short-lived; bound snapshots and expire them after five minutes.
@@ -136,6 +138,7 @@ export function createServerSettleActions(
           throw error;
         }
       });
+      notifyPokemonCatch(threadId);
       // The shelf move is durable before anything is released, so a slow or
       // unreachable host delays the reminder without holding up the settle.
       const reclaim = { ...EMPTY_RECLAIM };

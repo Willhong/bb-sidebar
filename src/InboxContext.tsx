@@ -36,7 +36,9 @@ interface InboxContextInputs {
   now: number;
   onNavigate: () => void;
   parkThread: (thread: PluginSidebarThread) => void;
-  settleThread: (thread: PluginSidebarThread) => void;
+  settleThread: (thread: PluginSidebarThread) => Promise<void>;
+  startSettleSweep: (thread: PluginSidebarThread) => void;
+  settlingThreadIds: ReadonlySet<string>;
   snoozeThread: (thread: PluginSidebarThread, until: number) => void;
   toggleChildExpansion: (threadId: string) => void;
   setRenamingShelfLocks: ReturnType<typeof useRenamingShelfLocks>[1];
@@ -62,6 +64,8 @@ export function useInboxContextValues({
   onNavigate,
   parkThread,
   settleThread,
+  startSettleSweep,
+  settlingThreadIds,
   snoozeThread,
   toggleChildExpansion,
   setRenamingShelfLocks,
@@ -98,6 +102,7 @@ export function useInboxContextValues({
       onNavigate,
       parkThread,
       settleThread,
+      startSettleSweep,
       snoozeThread,
       toggleChildExpansion,
       setRenamingShelfLocks,
@@ -112,6 +117,7 @@ export function useInboxContextValues({
       onNavigate,
       parkThread,
       settleThread,
+      startSettleSweep,
       snoozeThread,
       toggleChildExpansion,
       setRenamingShelfLocks,
@@ -123,7 +129,10 @@ export function useInboxContextValues({
       lifecycle,
     ],
   );
-  const activity = useMemo(() => ({ activeThreadId, now }), [activeThreadId, now]);
+  const activity = useMemo(
+    () => ({ activeThreadId, now, settlingThreadIds }),
+    [activeThreadId, now, settlingThreadIds],
+  );
   return { environment, actions, activity };
 }
 

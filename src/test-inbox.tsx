@@ -120,6 +120,9 @@ export function thread(overrides: Partial<PluginSidebarThread> = {}): PluginSide
   return sidebarThread({
     // Confirmed pins carry keys in canonical BB; explicit null models a provisional pin.
     ...(overrides.isPinned ? { pinnedAt: 100, pinSortKey: `U${String(nextPinnedKey++).padStart(6, "0")}U` } : {}),
+    // Most fixtures describe activity by setting updatedAt. Tests for
+    // metadata-only writes supply latestAttentionAt separately.
+    ...(overrides.updatedAt === undefined ? {} : { latestAttentionAt: overrides.updatedAt }),
     ...overrides,
     href: overrides.href ?? `/projects/${overrides.projectId ?? "proj_1"}/threads/${overrides.id ?? "thr_1"}`,
   });

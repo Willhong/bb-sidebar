@@ -41,7 +41,7 @@ export function useShelveActions({
     [parkActiveThread, lifecycle],
   );
   const settleThread = useCallback(
-    (thread: PluginSidebarThread) => void parkActiveThread(thread, () => lifecycle.settle(thread.id)),
+    (thread: PluginSidebarThread) => parkActiveThread(thread, () => lifecycle.settle(thread.id)),
     [parkActiveThread, lifecycle],
   );
   const snoozeThread = useCallback(

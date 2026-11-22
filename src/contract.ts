@@ -1,5 +1,6 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { ACTIVE_SORT_MODES } from "./inbox-layout";
 import { normalizeProjectIconPath } from "./project-icons";
 import {
   CHILD_THREAD_SORT_FIELDS,
@@ -194,6 +195,7 @@ export const sidebarSettingsSchema = z
     keepWokeThreadsFull: z.boolean(),
     compactWorkingThreads: z.boolean(),
     workingShelf: z.boolean(),
+    activeSortMode: z.enum(ACTIVE_SORT_MODES).nullable(),
     dockShelves: z.boolean(),
     projectColorsEnabled: z.boolean(),
     projectColorDisplay: z.enum(PROJECT_COLOR_DISPLAYS),
@@ -307,7 +309,10 @@ export const bbSidebarRpcContract = defineRpcContract({
   },
   updateSidebarSettings: {
     // Save only edited fields. Full payloads from older clients remain valid.
-    input: sidebarSettingsSchema.partial(),
+    input: sidebarSettingsSchema.partial().extend({
+      // A browser importing before server-backed sort existed can only fill an empty choice.
+      activeSortModeIfUnset: z.enum(ACTIVE_SORT_MODES).optional(),
+    }),
     output: sidebarSettingsSchema,
   },
   listLifecycle: {

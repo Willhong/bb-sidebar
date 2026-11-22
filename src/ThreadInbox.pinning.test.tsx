@@ -9,6 +9,25 @@ vi.mock("sonner", async () => (await import("./test-inbox")).sonnerMock());
 await loadInboxApp();
 
 describe("ThreadInbox", () => {
+  it("pins an unpinned root row from the hover action beside Snooze through the lifecycle RPC", async () => {
+    const rendered = renderSlot(inbox, listProps, {
+      sidebarThreads: {
+        status: "ready",
+        threads: [
+          thread({ id: "loose", title: "Loose work" }),
+          thread({ id: "child", title: "Child work", parentThreadId: "loose" }),
+        ],
+        projects: [],
+      },
+      rpc: { pin: () => ({ ok: true }) },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Pin Loose work" }));
+    await waitFor(() => expect(rendered.rpcCalls).toContainEqual({ method: "pin", input: { threadId: "loose" } }));
+    expect(screen.queryByRole("button", { name: "Pin Child work" })).toBeNull();
+    expect(rendered.sdkCalls.filter((call) => call.method === "threads.pin")).toEqual([]);
+  });
+
   it.each(["hover", "menu"])("leaves failed %s unpin feedback to the host action", async (source) => {
     const rendered = renderSlot(inbox, listProps, {
       sidebarThreads: {

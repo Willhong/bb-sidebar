@@ -1,0 +1,13 @@
+[
+  "CREATE TABLE IF NOT EXISTS thread_lifecycle (\n     thread_id      TEXT PRIMARY KEY,\n     settled_at     INTEGER,\n     snoozed_until  INTEGER,\n     snoozed_at     INTEGER\n   )",
+  "CREATE TABLE IF NOT EXISTS inbox_order (\n     thread_id   TEXT PRIMARY KEY,\n     sort_index  INTEGER NOT NULL\n   )",
+  "ALTER TABLE thread_lifecycle\n     ADD COLUMN settled_override TEXT\n     CHECK (settled_override IN ('active', 'settled') OR settled_override IS NULL)",
+  "UPDATE thread_lifecycle\n      SET settled_override = 'settled'\n    WHERE settled_at IS NOT NULL AND settled_override IS NULL",
+  "CREATE TABLE IF NOT EXISTS project_icons (\n     project_id  TEXT PRIMARY KEY,\n     path        TEXT NOT NULL,\n     updated_at  INTEGER NOT NULL\n   )",
+  "CREATE TABLE IF NOT EXISTS sidebar_settings (\n     id                         INTEGER PRIMARY KEY CHECK (id = 1),\n     snooze_presets             TEXT NOT NULL,\n     inactive_threads_enabled   INTEGER NOT NULL,\n     inactive_after_hours       INTEGER NOT NULL,\n     auto_settle_inactive       INTEGER NOT NULL,\n     auto_settle_after_days     INTEGER NOT NULL,\n     auto_settle_on_merge       INTEGER NOT NULL\n   )",
+  "CREATE TABLE IF NOT EXISTS project_icon_uploads (\n     project_id       TEXT PRIMARY KEY,\n     filename         TEXT NOT NULL,\n     mime_type        TEXT NOT NULL,\n     content_base64   TEXT NOT NULL,\n     size_bytes       INTEGER NOT NULL,\n     updated_at       INTEGER NOT NULL\n   )",
+  "ALTER TABLE sidebar_settings\n     ADD COLUMN show_running_children_when_collapsed INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE thread_lifecycle ADD COLUMN parked_at INTEGER",
+  "ALTER TABLE sidebar_settings\n     ADD COLUMN active_sort_mode TEXT NOT NULL DEFAULT 'manual'",
+  "ALTER TABLE sidebar_settings\n     ADD COLUMN hide_working_threads INTEGER NOT NULL DEFAULT 0"
+]

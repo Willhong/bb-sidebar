@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import plugin from "./server";
+import { deferred } from "./test-fixtures";
 import {
   createFakePluginHost,
   disposers,
@@ -14,6 +15,55 @@ const old = Date.now() - 4 * 24 * 60 * 60 * 1_000;
 const quiet = { createdAt: old, updatedAt: old, latestAttentionAt: old, status: "idle" as const };
 
 describe("automatic settle with GitHub PR Status", () => {
+  it("shares a concurrent pass and rechecks once under the latest edited policy", async () => {
+    const batches: string[][] = [];
+    let gate = deferred<void>();
+    const thr = projectThread({ id: "thr_shared", environmentId: "env_1", ...quiet });
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "bb-sidebar",
+      sdk: {
+        projects: { list: async () => projectsWith([thr]) },
+        plugins: {
+          callRpc: pullRequestStatus(async () => {
+            await gate.promise;
+            return { outcome: "absent" };
+          }, batches),
+          getSettings: settleQuietThreads,
+        },
+      },
+    });
+    await plugin(bb);
+    disposers.push(() => harness.lifecycle.dispose());
+    const evaluate = () => harness.behavior.callRpc("evaluateAutoSettle", {});
+    const checks = [evaluate(), evaluate(), evaluate()];
+    await expect.poll(() => batches.length).toBe(1);
+    gate.resolve();
+    expect(await Promise.all(checks)).toEqual(checks.map(() => ({ changedThreadIds: [thr.id] })));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(batches).toEqual([["env_1"]]);
+
+    // Read the policy-settled row again after a policy edit. Then supersede
+    // that pass while its PR lookup is still held, restoring under 6 days.
+    gate = deferred<void>();
+    await harness.behavior.callRpc("updateSidebarSettings", { autoSettleAfterDays: 2 });
+    await expect.poll(() => batches.length).toBe(2);
+    const joined = evaluate();
+    await harness.behavior.callRpc("updateSidebarSettings", { autoSettleAfterDays: 5 });
+    await harness.behavior.callRpc("updateSidebarSettings", { autoSettleAfterDays: 6 });
+    gate.resolve();
+    await joined;
+    await expect
+      .poll(async () => {
+        const { rows } = (await harness.behavior.callRpc("listLifecycle", {})) as LifecycleListResult;
+        return rows.some((row) => row.threadId === thr.id && row.settledAt !== null);
+      })
+      .toBe(false);
+    expect(batches).toEqual([["env_1"], ["env_1"], ["env_1"]]);
+    expect(harness.inspection.sdk.callsTo("plugins.callRpc")).not.toContainEqual([
+      expect.objectContaining({ pluginId: "pokemon" }),
+    ]);
+  });
+
   it.each([
     ["the machine is unavailable", () => ({ outcome: "unavailable" as const, message: "host_1 is offline" })],
     [

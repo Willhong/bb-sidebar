@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { relativeTimeLabel } from "./relative-time";
+import { relativeTimeLabel, threadAgeTimestamp } from "./relative-time";
 
 const NOW = 1_000_000_000;
 const MINUTE = 60_000;
@@ -27,5 +27,21 @@ describe("relativeTimeLabel", () => {
   // is slightly in the future. It must not read as a negative age.
   it("treats a future timestamp as 'now'", () => {
     expect(relativeTimeLabel(NOW + 5 * MINUTE, NOW)).toBe("now");
+  });
+});
+
+describe("threadAgeTimestamp", () => {
+  it("dates a root thread from its last attention stamp, not pin or mark-read bumps", () => {
+    expect(threadAgeTimestamp({ parentThreadId: null, createdAt: 10, latestAttentionAt: 50, updatedAt: 900 })).toBe(50);
+  });
+
+  it("falls back to creation before a root thread's first finished turn", () => {
+    expect(threadAgeTimestamp({ parentThreadId: null, createdAt: 10, latestAttentionAt: 0, updatedAt: 900 })).toBe(10);
+  });
+
+  it("keeps updatedAt for sub-threads", () => {
+    expect(threadAgeTimestamp({ parentThreadId: "parent", createdAt: 10, latestAttentionAt: 0, updatedAt: 900 })).toBe(
+      900,
+    );
   });
 });

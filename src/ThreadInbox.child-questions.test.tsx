@@ -92,11 +92,22 @@ describe("a child waiting on the user", () => {
         projects,
         threads: [
           ...shelved.flatMap((shelf) => [
-            thread({ id: shelf, title: `${shelf} parent`, updatedAt: now }),
-            thread({ id: `${shelf}-asker`, parentThreadId: shelf, hasPendingInteraction: true, updatedAt: now }),
+            thread({ id: shelf, title: `${shelf} parent`, updatedAt: now, latestAttentionAt: now - 2_000 }),
+            thread({
+              id: `${shelf}-asker`,
+              parentThreadId: shelf,
+              hasPendingInteraction: true,
+              updatedAt: now,
+              latestAttentionAt: now - 2_000,
+            }),
           ]),
-          thread({ id: "quiet-snoozed", title: "Quiet snoozed", updatedAt: now }),
-          thread({ id: "quiet-child", parentThreadId: "quiet-snoozed", updatedAt: now }),
+          thread({ id: "quiet-snoozed", title: "Quiet snoozed", updatedAt: now, latestAttentionAt: now - 2_000 }),
+          thread({
+            id: "quiet-child",
+            parentThreadId: "quiet-snoozed",
+            updatedAt: now,
+            latestAttentionAt: now - 2_000,
+          }),
         ],
       },
       rpc: {

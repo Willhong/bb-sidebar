@@ -20,3 +20,18 @@ export function relativeTimeLabel(timestamp: number, now: number): string {
   if (elapsed < 7 * DAY) return `${Math.floor(elapsed / DAY)}d`;
   return `${Math.floor(elapsed / (7 * DAY))}w`;
 }
+
+/**
+ * The moment a card's age counts from. bb bumps `updatedAt` for pin, unpin,
+ * and mark read, so a root thread dates from `latestAttentionAt`, which moves
+ * only when a turn ends or fails. Sub-threads never get an attention stamp for
+ * a finished turn, so they keep `updatedAt`.
+ */
+export function threadAgeTimestamp(thread: {
+  readonly parentThreadId: string | null;
+  readonly createdAt: number;
+  readonly latestAttentionAt: number;
+  readonly updatedAt: number;
+}): number {
+  return thread.parentThreadId == null ? Math.max(thread.createdAt, thread.latestAttentionAt) : thread.updatedAt;
+}

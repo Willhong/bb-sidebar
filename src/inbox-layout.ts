@@ -2,6 +2,7 @@ import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
 import type { ChildStatusKind } from "./child-status";
 import type { OrderUnit } from "./pinned-order";
 import { visibleInboxThreads } from "./inbox";
+import { lastActivityAt } from "./inactive";
 
 export const ACTIVE_SORT_MODES = ["manual", "activity", "waiting", "created", "project"] as const;
 export type ActiveSortMode = (typeof ACTIVE_SORT_MODES)[number];
@@ -120,6 +121,7 @@ export function sortsActiveByTime(mode: ActiveSortMode): boolean {
 export function sortActiveThreads(
   threads: readonly PluginSidebarThread[],
   mode: ActiveSortMode,
+  now: number,
 ): PluginSidebarThread[] {
   if (mode === "waiting") {
     // bb moves `latestAttentionAt` when a turn finishes, not when the thread is
@@ -132,12 +134,15 @@ export function sortActiveThreads(
         left.id.localeCompare(right.id),
     );
   }
-  if (mode !== "activity" && mode !== "created") return [...threads];
-  const primaryKey = mode === "activity" ? "updatedAt" : "createdAt";
-  return [...threads].sort(
-    (left, right) =>
-      right[primaryKey] - left[primaryKey] || right.updatedAt - left.updatedAt || right.createdAt - left.createdAt,
-  );
+  if (mode === "activity") {
+    return [...threads].sort(
+      (left, right) => lastActivityAt(right, now) - lastActivityAt(left, now) || right.createdAt - left.createdAt,
+    );
+  }
+  if (mode === "created") {
+    return [...threads].sort((left, right) => right.createdAt - left.createdAt || right.updatedAt - left.updatedAt);
+  }
+  return [...threads];
 }
 
 export function visibleShelfThreads(

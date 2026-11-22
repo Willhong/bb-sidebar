@@ -1,5 +1,6 @@
 import type { StorageCodec } from "./storage-codec";
 import {
+  activeSortModeOf,
   childThreadSettingsOf,
   DEFAULT_SIDEBAR_SETTINGS,
   projectColorDisplayOf,
@@ -60,6 +61,7 @@ export function decodeSettingsCache(input: unknown): SidebarSettingsValues | nul
     showSideChatsAsChildren: value.showSideChatsAsChildren !== false,
     compactWorkingThreads: threadDisplayOf(value) !== "full",
     workingShelf: value.workingShelf === true,
+    activeSortMode: activeSortModeOf(value.activeSortMode),
     // Off by default, so a cache from before the setting keeps it off.
     autoArchiveSettled: value.autoArchiveSettled === true,
     autoArchiveIncludeSettled: value.autoArchiveIncludeSettled === true,

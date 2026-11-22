@@ -4,8 +4,9 @@ import {
   experimental_useThreadActions,
   type useSdk,
 } from "@get-bb/plugin-sdk/app";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 import type {
+  PluginAppSlots,
   PluginRpcContract,
   PluginRpcResult,
   PluginSidebarThread,
@@ -40,6 +41,33 @@ export {
   // ships it, so it has no fallback.
   experimental_resolveThreadStatus as resolveThreadStatus,
 } from "@get-bb/plugin-sdk/app";
+
+export interface ThreadFamilyHeaderProps {
+  threadId: string;
+  isCompactViewport?: boolean;
+}
+
+interface LegacyThreadHeaderSlot {
+  experimental_threadHeaderAction?(registration: {
+    id: string;
+    title: string;
+    component: (props: ThreadFamilyHeaderProps) => ReactNode;
+  }): void;
+}
+
+export function registerThreadFamilyHeader(
+  slots: PluginAppSlots,
+  component: (props: ThreadFamilyHeaderProps) => ReactNode,
+) {
+  const headerSlots: PluginAppSlots & LegacyThreadHeaderSlot = slots;
+  // bb 0.50.1 renders the original inline slot, though the SDK omits its type.
+  // Use the header row on hosts that have retired the inline slot at runtime.
+  if (headerSlots.experimental_threadHeaderAction) {
+    headerSlots.experimental_threadHeaderAction({ id: "thread-family", title: "Parent and child threads", component });
+  } else {
+    slots.experimental_threadHeaderRow?.({ id: "thread-family", component });
+  }
+}
 
 export function useThreadActions(thread: PluginSidebarThread, options?: PluginThreadActionsOptions) {
   const environment = thread.environment?.id ? { id: thread.environment.id, path: thread.environment.path } : null;
@@ -130,6 +158,8 @@ interface SidebarRead<T> {
   error: experimental_PluginRpcCallError | null;
   /** Reread now, whatever the cache's freshness. Stable across renders. */
   refresh(): Promise<void>;
+  /** Reread after a successful write, even if the first read was still in flight. */
+  refreshAfterWrite(): Promise<void>;
 }
 
 /**
@@ -143,9 +173,14 @@ export function useSidebarRead<Method extends keyof typeof sidebarReads>(
   { enabled = true }: { enabled?: boolean } = {},
 ): SidebarRead<PluginRpcResult<(typeof sidebarReads)[Method]>> {
   const query = experimental_useRpcQuery({ contract: sidebarReads, method, input: {}, enabled });
-  // The hook returns a new refetch on every render; keep callers' effects still.
-  const refetch = useRef(query.refetch);
-  refetch.current = query.refetch;
-  const refresh = useCallback(() => refetch.current(), []);
-  return { data: query.data, error: query.error, refresh };
+  const latestQuery = useRef(query);
+  latestQuery.current = query;
+  const refresh = useCallback(() => latestQuery.current.refetch(), []);
+  const refreshAfterWrite = useCallback(async () => {
+    // bb joins a first read in flight, which could have started before the write.
+    const firstReadPending = latestQuery.current.data === undefined;
+    await refresh();
+    if (firstReadPending) await refresh();
+  }, [refresh]);
+  return { data: query.data, error: query.error, refresh, refreshAfterWrite };
 }

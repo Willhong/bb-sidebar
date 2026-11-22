@@ -1,7 +1,7 @@
 import { ThreadLocation, ThreadPullRequest } from "./ThreadMetadata";
 import { CompactRow } from "./CompactRow";
 import { WokeMarker } from "./WokeMarker";
-import { ShortcutHint, useSidebarThreadSplit, useThreadActions } from "./bb-sdk";
+import { ShortcutHint, useSidebarThreadSplit } from "./bb-sdk";
 import {
   useId,
   useLayoutEffect,
@@ -14,7 +14,7 @@ import {
 import { useSidebarThreadShortcut, type PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { ChildThreadBadge, ChildThreadList } from "./ChildThreadList";
 import { Icon } from "./components/Icon";
-import { Tooltip } from "./components/Tooltip";
+import { PinToggleButton } from "./PinToggleButton";
 import { ThreadDetailsTooltip } from "./ThreadDetailsTooltip";
 import { SnoozeSelect } from "./SnoozeSelect";
 import { cn } from "./lib/utils";
@@ -34,15 +34,6 @@ import { useInboxEnvironment, useInboxActions, useInboxActivity } from "./InboxC
 import { useRowStatusRuns } from "./useLifecycle";
 import { projectIconUrl as iconUrl } from "./project-icons";
 import "./settle-button.css";
-
-/** How long the settle sweep plays before the thread actually moves. */
-const SETTLE_SWEEP_MS = 520;
-/** A settle that worked has unmounted the card by now; one that failed has not. */
-const SETTLE_RECOVER_MS = 4_000;
-
-function shouldAnimateSettle(): boolean {
-  return typeof window.matchMedia === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
 
 export interface ThreadReorderControls {
   disabled: boolean;
@@ -92,7 +83,6 @@ export function ThreadCard({
   compactAlways?: boolean;
   onRenamingChange?: (editing: boolean) => void;
 }) {
-  const [pin] = useThreadActions(thread, { keys: ["bb--core/pin"] });
   const limit = useStatusLimit(thread);
   const {
     providerById,
@@ -101,14 +91,13 @@ export function ThreadCard({
     snoozePresets,
     childrenByParentId: childrenByParent,
   } = useInboxEnvironment();
-  const { onNavigate, parkThread, settleThread, snoozeThread, acknowledgeWake, toggleChildExpansion } =
+  const { onNavigate, parkThread, startSettleSweep, snoozeThread, acknowledgeWake, toggleChildExpansion } =
     useInboxActions();
-  const { now } = useInboxActivity();
+  const { now, settlingThreadIds } = useInboxActivity();
   const provider = providerById.get(thread.providerId) ?? null;
   const projectName = projectNameById.get(thread.projectId) ?? null;
   const projectIconUrl = iconUrl(thread.projectId, projectIconRevision);
   const onPark = () => parkThread(thread);
-  const onSettle = () => settleThread(thread);
   const onSnooze = (until: number) => snoozeThread(thread, until);
   const onAcknowledgeWake = () => acknowledgeWake(thread.id);
   const onToggleChildren = () => toggleChildExpansion(thread.id);
@@ -160,28 +149,8 @@ export function ThreadCard({
   }, [thread.id]);
   const compactAtRenameStart = useRef(false);
   const [isSnoozeOpen, setIsSnoozeOpen] = useState(false);
-  const [isSettling, setIsSettling] = useState(false);
-  const settleTimer = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
-    },
-    [],
-  );
-  // The sweep plays before the settle is sent, so the row leaves in its
-  // finished state instead of vanishing under the cursor.
-  const startSettle = () => {
-    if (isSettling) return;
-    if (!shouldAnimateSettle()) {
-      onSettle();
-      return;
-    }
-    setIsSettling(true);
-    settleTimer.current = window.setTimeout(() => {
-      onSettle();
-      settleTimer.current = window.setTimeout(() => setIsSettling(false), SETTLE_RECOVER_MS);
-    }, SETTLE_SWEEP_MS);
-  };
+  const isSettling = settlingThreadIds.has(thread.id);
+  const startSettle = () => startSettleSweep(thread);
   // The sweep keeps the actions up, as an open snooze menu does, so the check
   // it starts from does not disappear when the cursor leaves the row.
   const holdParkActions = isSnoozeOpen || isSettling;
@@ -204,27 +173,9 @@ export function ThreadCard({
   const canShelve = !useRowStatusRuns(thread.id) && canPark;
   const showParkActions = !isWoke && canShelve && (snoozePresets.length > 0 || !!onPark);
 
-  const unpinButton = thread.isPinned ? (
-    <Tooltip label="Unpin thread">
-      <button
-        type="button"
-        aria-label={`Unpin ${threadDisplayTitle(thread)}`}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          void pin?.action.run();
-        }}
-        className={cn(
-          "shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground",
-          "pointer-events-auto",
-          (compact || !showParkActions) &&
-            "opacity-0 transition-opacity duration-150 ease-out focus-visible:opacity-100 group-hover/card:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100",
-        )}
-      >
-        <Icon name="PinOff" className="size-3.5" />
-      </button>
-    </Tooltip>
-  ) : null;
+  const pinButton = (allowPin: boolean) => (
+    <PinToggleButton thread={thread} allowPin={allowPin} hoverOnly={compact || !showParkActions} />
+  );
 
   const titleLine = (
     <div
@@ -316,7 +267,7 @@ export function ThreadCard({
                     <ShortcutHint shortcut={shortcut} />
                   ) : (
                     <>
-                      {unpinButton}
+                      {pinButton(false)}
                       {isWoke ? <WokeMarker onDismiss={onAcknowledgeWake} /> : null}
                       <CompactStatusOrTime thread={thread} now={now} />
                     </>
@@ -409,7 +360,7 @@ export function ThreadCard({
                   </span>
                 ) : isWoke ? (
                   <span className={cn(STATUS_SLOT_CLASS, "w-auto gap-1.5")}>
-                    {unpinButton}
+                    {pinButton(false)}
                     <WokeMarker onDismiss={onAcknowledgeWake} />
                     <StatusOrTime thread={thread} now={now} />
                   </span>
@@ -438,7 +389,7 @@ export function ThreadCard({
                         holdParkActions && !limit && "opacity-0 [@media(hover:none)]:opacity-100",
                       )}
                     >
-                      {!showParkActions ? unpinButton : null}
+                      {!showParkActions ? pinButton(false) : null}
                       <StatusOrTime thread={thread} now={now} />
                     </span>
                     {showParkActions ? (
@@ -449,7 +400,7 @@ export function ThreadCard({
                           limit && limitSlotClass("actions", showParkActions, holdParkActions),
                         )}
                       >
-                        {unpinButton}
+                        {pinButton(true)}
                         <SnoozeSelect
                           label="Snooze thread"
                           snoozePresets={snoozePresets}

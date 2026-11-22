@@ -4,6 +4,18 @@ import { DEFAULT_SIDEBAR_SETTINGS } from "./sidebar-settings-values";
 import { createFakePluginHost, disposers, loadPlugin } from "./test-server";
 
 describe("lifecycle RPC", () => {
+  it("keeps the first device's imported sort until a user picks a new one", async () => {
+    const harness = await loadPlugin();
+    const update = (values: object) => harness.behavior.callRpc("updateSidebarSettings", values);
+    await expect(update({ activeSortModeIfUnset: "activity" })).resolves.toMatchObject({ activeSortMode: "activity" });
+    await expect(update({ activeSortModeIfUnset: "manual" })).resolves.toMatchObject({ activeSortMode: "activity" });
+    await expect(update({ activeSortMode: "waiting" })).resolves.toMatchObject({ activeSortMode: "waiting" });
+    await expect(update({ inactiveAfterHours: 8 })).resolves.toMatchObject({ activeSortMode: "waiting" });
+    await expect(harness.behavior.callRpc("getSidebarSettings", {})).resolves.toMatchObject({
+      activeSortMode: "waiting",
+    });
+  });
+
   it("stores the grouped sidebar settings through RPC", async () => {
     const harness = await loadPlugin();
     expect(harness.inspection.registrations.settingsDescriptors).toEqual({});

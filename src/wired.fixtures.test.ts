@@ -292,6 +292,9 @@ it.each(snapshots)(
         id,
         title: `Golden ${id}`,
         updatedAt: Date.now(),
+        // Metadata updated this session; these quiet threads had no newer turn
+        // that would legitimately wake a saved Parked, Snoozed or Settled row.
+        ...(["parked", "snoozed", "settled"].includes(id) ? { latestAttentionAt: 100 } : {}),
         parentThreadId: id === "child" ? "settled" : id === "expanded-child" ? "override" : null,
         ...(id === "busy" ? { indicator: "runtime" as const, runtimeStatus: "active" as const } : {}),
       }),

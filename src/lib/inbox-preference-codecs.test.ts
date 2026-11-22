@@ -67,5 +67,5 @@ it("uses legacy grouping only for missing or invalid sort modes without rewritin
   }
   expect(localStorage.getItem(STORAGE_KEYS.activeGrouping.key)).toBe("true");
   localStorage.setItem(STORAGE_KEYS.activeGrouping.key, "false");
-  expect(activeSortCodec.decode(null)).toBe("manual");
+  expect(activeSortCodec.decode(null)).toBeNull();
 });

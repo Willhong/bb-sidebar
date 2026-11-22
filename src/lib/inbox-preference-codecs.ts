@@ -90,12 +90,11 @@ export const shelfExpansionCodec: PreferenceCodec<ShelfExpansionState> = {
   encode: JSON.stringify,
 };
 
-export const activeSortCodec: PreferenceCodec<ActiveSortMode> = {
-  fallback: () => "manual",
+export const activeSortCodec: Omit<PreferenceCodec<ActiveSortMode>, "fallback"> = {
   decode: (stored) => {
     if (stored && isActiveSortMode(stored)) return stored;
     // Read-only migration from the fifth inbox preference. Never write this key.
-    return readStorageRaw(STORAGE_KEYS.activeGrouping.key) === "true" ? "project" : "manual";
+    return readStorageRaw(STORAGE_KEYS.activeGrouping.key) === "true" ? "project" : null;
   },
   encode: (value) => value,
 };

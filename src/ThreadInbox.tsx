@@ -36,7 +36,8 @@ import { useInboxReorder } from "./useInboxReorder";
 import { useInboxProjectGroups } from "./useInboxProjectGroups";
 import { environmentUnitKey } from "./environment-groups";
 import { useWorkingSince } from "./useWorkingSince";
-import { useSidebarSettings } from "./useSidebarSettings";
+import { useSidebarSettingsRead } from "./useSidebarSettings";
+import { useActiveSortMode } from "./useActiveSortMode";
 import { useThreadsWithSideChats } from "./useSideChats";
 import { useProjectScope } from "./useProjectScope";
 import { threadDisplayTitle } from "./inbox";
@@ -46,9 +47,10 @@ import { parseInactiveAfterHours } from "./inactive";
 import { DEFAULT_SIDEBAR_SETTINGS } from "./sidebar-settings";
 import { useWorkingForDisplay } from "./StatusSlot";
 import { useScrollFade } from "./useScrollFade";
+import { useSettleSweep } from "./useSettleSweep";
 import { useShelveActions } from "./useShelveActions";
 import { usePersistedPreference } from "./lib/use-persisted-preference";
-import { activeSortCodec, childExpansionCodec, shelfExpansionCodec } from "./lib/inbox-preference-codecs";
+import { childExpansionCodec, shelfExpansionCodec } from "./lib/inbox-preference-codecs";
 const SETTLED_INITIAL_LIMIT = 10;
 
 type ActiveShelfKind = "pinned" | "inbox";
@@ -87,7 +89,8 @@ function ThreadInboxContent({
   portScope: PortScanScope;
 }) {
   const { status, projects } = snapshot;
-  const sidebarSettings = useSidebarSettings();
+  const settingsRead = useSidebarSettingsRead();
+  const sidebarSettings = settingsRead.settings;
   const threads = useThreadsWithSideChats(snapshot.threads, sidebarSettings);
   const workingSince = useWorkingSince(threads, status);
   const { providers } = useProviders();
@@ -117,7 +120,7 @@ function ThreadInboxContent({
     STORAGE_KEYS.shelfExpansion.key,
     shelfExpansionCodec,
   );
-  const [activeSortMode, setActiveSortMode] = usePersistedPreference(STORAGE_KEYS.activeSort.key, activeSortCodec);
+  const [activeSortMode, setActiveSortMode] = useActiveSortMode(settingsRead);
   const [settledLimit, setSettledLimit] = useState(SETTLED_INITIAL_LIMIT);
   const [renamingShelfLocks, setRenamingShelfLocks] = useRenamingShelfLocks(threads, lifecycle);
   const providerById = useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers]);
@@ -261,8 +264,8 @@ function ThreadInboxContent({
     [attentionParentIds, activeListThreadId, expandedShelves.inactive, inactive],
   );
   const sortedVisibleInbox = useMemo(
-    () => sortActiveThreads(visibleInbox, activeSortMode),
-    [activeSortMode, visibleInbox],
+    () => sortActiveThreads(visibleInbox, activeSortMode, now),
+    [activeSortMode, now, visibleInbox],
   );
   // A drag installs its listeners once, at pointer-down, but the shelf keeps
   // moving underneath it: the host pushes order changes mid-gesture. The order
@@ -411,6 +414,7 @@ function ThreadInboxContent({
     onNavigate,
   });
 
+  const { settlingThreadIds, startSettleSweep } = useSettleSweep(settleThread);
   const inboxContext = useInboxContextValues({
     providerById,
     projectNameById,
@@ -425,6 +429,8 @@ function ThreadInboxContent({
     onNavigate,
     parkThread,
     settleThread,
+    startSettleSweep,
+    settlingThreadIds,
     snoozeThread,
     toggleChildExpansion,
     setRenamingShelfLocks,

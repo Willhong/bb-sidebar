@@ -200,6 +200,8 @@ describe("automatic settle leaves settled threads alone", () => {
       unavailable = true;
       await policy.changeRules(2);
       await policy.evaluate();
+      // A call during the settings pass joins it. The next independent pass retries unanswered rows.
+      await policy.evaluate();
       await vi.waitFor(() => expect(policy.batches).toEqual([["env_a", "env_b"], ["env_a", "env_b"], ["env_a"]]));
       // Once env_a answers, nothing is looked up again.
       unavailable = false;

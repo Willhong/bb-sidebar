@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isInactiveThread, parseInactiveAfterHours } from "./inactive";
+import { sidebarThread as thread } from "./test-fixtures";
 
 describe("inactive thread settings", () => {
   it("parses enabled whole-hour thresholds", () => {
@@ -17,32 +18,32 @@ describe("inactive thread settings", () => {
 
 describe("isInactiveThread", () => {
   const now = 10 * 60 * 60 * 1_000;
+  const hours = (count: number) => count * 60 * 60 * 1_000;
 
   it("moves a thread at the configured inactivity boundary", () => {
-    expect(
-      isInactiveThread(
-        {
-          createdAt: 0,
-          updatedAt: now - 6 * 60 * 60 * 1_000,
-          latestAttentionAt: 0,
-        },
-        now,
-        6,
-      ),
-    ).toBe(true);
+    expect(isInactiveThread(thread({ latestAttentionAt: now - hours(6), updatedAt: now - hours(6) }), now, 6)).toBe(
+      true,
+    );
   });
 
-  it("uses the newest creation, update, or attention timestamp", () => {
+  it("dates a root thread from its last finished turn, ignoring pin and mark-read bumps", () => {
+    expect(isInactiveThread(thread({ latestAttentionAt: now - hours(8), updatedAt: now - hours(1) }), now, 6)).toBe(
+      true,
+    );
+    expect(isInactiveThread(thread({ latestAttentionAt: now - hours(2), updatedAt: now - hours(8) }), now, 6)).toBe(
+      false,
+    );
+  });
+
+  it("keeps sub-threads on updatedAt because they get no attention stamp for a finished turn", () => {
     expect(
-      isInactiveThread(
-        {
-          createdAt: 0,
-          updatedAt: now - 8 * 60 * 60 * 1_000,
-          latestAttentionAt: now - 2 * 60 * 60 * 1_000,
-        },
-        now,
-        6,
-      ),
+      isInactiveThread(thread({ parentThreadId: "parent", latestAttentionAt: 0, updatedAt: now - hours(2) }), now, 6),
     ).toBe(false);
+  });
+
+  it("never treats live work or a waiting question as inactive", () => {
+    const old = { latestAttentionAt: 0, updatedAt: 0 };
+    expect(isInactiveThread(thread({ ...old, indicator: "runtime" }), now, 6)).toBe(false);
+    expect(isInactiveThread(thread({ ...old, hasPendingInteraction: true }), now, 6)).toBe(false);
   });
 });

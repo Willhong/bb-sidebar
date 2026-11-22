@@ -1,3 +1,4 @@
+import { isActiveSortMode, type ActiveSortMode } from "./inbox-layout";
 import { DEFAULT_INACTIVE_AFTER_HOURS } from "./inactive";
 import { DEFAULT_SNOOZE_PRESET_CONFIG } from "./lifecycle";
 import { DEFAULT_AUTO_ARCHIVE_AFTER_DAYS } from "./auto-archive";
@@ -54,6 +55,8 @@ export interface SidebarSettingsValues {
   compactWorkingThreads: boolean;
   /** Experimental: move threads with live work to their own shelf. */
   workingShelf: boolean;
+  /** Null until the user picks a sort or a browser imports its older preference. */
+  activeSortMode: ActiveSortMode | null;
   /** Keep the shelves below Active docked to the bottom. */
   dockShelves: boolean;
   projectColorsEnabled: boolean;
@@ -82,6 +85,7 @@ export const DEFAULT_SIDEBAR_SETTINGS: SidebarSettingsValues = {
   keepWokeThreadsFull: false,
   compactWorkingThreads: false,
   workingShelf: false,
+  activeSortMode: null,
   dockShelves: true,
   projectColorsEnabled: true,
   projectColorDisplay: "none",
@@ -132,4 +136,8 @@ export function childThreadSettingsOf(
     ),
     childIconStyle: oneOf(CHILD_THREAD_ICON_STYLES, value.childIconStyle, DEFAULT_SIDEBAR_SETTINGS.childIconStyle),
   };
+}
+
+export function activeSortModeOf(value: unknown): ActiveSortMode | null {
+  return typeof value === "string" && isActiveSortMode(value) ? value : null;
 }

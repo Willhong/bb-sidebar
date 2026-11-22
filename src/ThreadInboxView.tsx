@@ -182,6 +182,26 @@ export function ThreadInboxView({
             }
             lower={
               <>
+                {inactive.threads.length > 0 ? (
+                  <CollapsibleShelf
+                    label="Inactive"
+                    icon="PauseCircle"
+                    count={inactive.threads.length}
+                    expanded={expandedShelves.inactive}
+                    onToggle={() =>
+                      setExpandedShelves((current) => ({
+                        ...current,
+                        inactive: !current.inactive,
+                      }))
+                    }
+                  >
+                    <Shelf label={null}>
+                      {inactive.visibleThreads.map((thread) =>
+                        renderActiveThread(thread, "inbox", { reorderable: false, renameShelf: "inactive" }),
+                      )}
+                    </Shelf>
+                  </CollapsibleShelf>
+                ) : null}
                 {working.threads.length > 0 ? (
                   <CollapsibleShelf
                     label="Working"
@@ -203,26 +223,6 @@ export function ThreadInboxView({
                           compact: true,
                           renameShelf: "working",
                         }),
-                      )}
-                    </Shelf>
-                  </CollapsibleShelf>
-                ) : null}
-                {inactive.threads.length > 0 ? (
-                  <CollapsibleShelf
-                    label="Inactive"
-                    icon="PauseCircle"
-                    count={inactive.threads.length}
-                    expanded={expandedShelves.inactive}
-                    onToggle={() =>
-                      setExpandedShelves((current) => ({
-                        ...current,
-                        inactive: !current.inactive,
-                      }))
-                    }
-                  >
-                    <Shelf label={null}>
-                      {inactive.visibleThreads.map((thread) =>
-                        renderActiveThread(thread, "inbox", { reorderable: false, renameShelf: "inactive" }),
                       )}
                     </Shelf>
                   </CollapsibleShelf>

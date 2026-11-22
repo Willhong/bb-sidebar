@@ -12,13 +12,17 @@ import { cachedSidebarSettings, cacheSidebarSettings, type SidebarSettingsValues
  * The saved copy stands in until the first answer and through a failed read.
  * Null until the first answer when nothing is saved yet.
  */
-export function useSidebarSettings(): SidebarSettingsValues | null {
+export function useSidebarSettingsRead() {
   const rpc = useRpc<typeof bbSidebarRpcContract>();
   const [saved] = useState(() => cachedSidebarSettings(rpc));
-  const { data } = useSidebarRead("getSidebarSettings");
+  const { data, refreshAfterWrite } = useSidebarRead("getSidebarSettings");
   const current = useMemo(() => (data ? currentSettingsOnly(data) : null), [data]);
   useEffect(() => {
     if (data) cacheSidebarSettings(rpc, data);
   }, [data, rpc]);
-  return current ?? saved;
+  return { settings: current ?? saved, current, refreshAfterWrite };
+}
+
+export function useSidebarSettings(): SidebarSettingsValues | null {
+  return useSidebarSettingsRead().settings;
 }

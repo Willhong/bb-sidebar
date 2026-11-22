@@ -12,7 +12,7 @@ import { resolveThreadStatus } from "./bb-sdk";
 import { isKnownIndicator, unhandledIndicator, type ThreadWorking } from "./child-status";
 import { isThreadWorkingForDisplay } from "./working-tree";
 import { cn } from "./lib/utils";
-import { relativeTimeLabel } from "./relative-time";
+import { relativeTimeLabel, threadAgeTimestamp } from "./relative-time";
 import { useWorkingSinceContext } from "./useWorkingSince";
 import { statusWithDuration } from "./working-since";
 import { useThreadLimit, useThreadRetry } from "./RateLimits";
@@ -87,7 +87,9 @@ export function StatusOrTime({
     return (
       <span className="flex items-center gap-1">
         <StillThreadStatusGlyph indicator="none" rowStatus={rowStatus} size="compact" />
-        <span className="tabular-nums text-2xs text-muted-foreground">{relativeTimeLabel(thread.updatedAt, now)}</span>
+        <span className="tabular-nums text-2xs text-muted-foreground">
+          {relativeTimeLabel(threadAgeTimestamp(thread), now)}
+        </span>
       </span>
     );
   }
@@ -103,7 +105,9 @@ export function StatusOrTime({
         >
           <StillThreadStatusGlyph indicator={thread.indicator} size="compact" />
         </span>
-        <span className="tabular-nums text-2xs text-muted-foreground">{relativeTimeLabel(thread.updatedAt, now)}</span>
+        <span className="tabular-nums text-2xs text-muted-foreground">
+          {relativeTimeLabel(threadAgeTimestamp(thread), now)}
+        </span>
       </span>
     );
   }
@@ -123,7 +127,9 @@ export function StatusOrTime({
     );
   }
   return (
-    <span className="tabular-nums text-2xs text-muted-foreground">{relativeTimeLabel(thread.updatedAt, now)}</span>
+    <span className="tabular-nums text-2xs text-muted-foreground">
+      {relativeTimeLabel(threadAgeTimestamp(thread), now)}
+    </span>
   );
 }
 

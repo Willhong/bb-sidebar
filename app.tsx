@@ -3,6 +3,8 @@
 // by activity, creation date, or project without changing the saved order.
 import { definePluginApp } from "@get-bb/plugin-sdk/app";
 import "./src/theme.css";
+import { registerThreadFamilyHeader } from "./src/bb-sdk";
+import { ThreadFamilyHeader } from "./src/ThreadFamilyHeader";
 import { ThreadInbox } from "./src/ThreadInbox";
 import { SidebarSettings } from "./src/SidebarSettings";
 import { registerSnoozeCommands } from "./src/lib/snooze-commands";
@@ -19,6 +21,8 @@ export default definePluginApp((app) => {
     description: "Shelves, project filtering, manual ordering, and optional sorted views.",
     component: ThreadInbox,
   });
+
+  registerThreadFamilyHeader(app.slots, ThreadFamilyHeader);
 
   // Palette commands act on the thread in view, so a thread can be snoozed
   // without finding its row.

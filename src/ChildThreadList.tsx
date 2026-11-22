@@ -87,7 +87,7 @@ export function collapsedChildThreads(
   });
 }
 
-function ChildThreadDots({ threads }: { threads: readonly PluginSidebarThread[] }) {
+export function ChildThreadDots({ threads }: { threads: readonly PluginSidebarThread[] }) {
   const { iconStyle, providerById } = useChildThreadDisplay();
   const visibleThreads = threads.filter((thread) => !thread.isArchived);
   if (iconStyle === "provider") {
@@ -179,6 +179,7 @@ export function ChildThreadBadge({
 type ChildThreadListProps = {
   threads: readonly PluginSidebarThread[];
   id?: string;
+  surface?: "header" | "sidebar";
   /** When false, only children on the path to the active descendant show. */
   expanded?: boolean;
   /**
@@ -217,6 +218,7 @@ function ChildThreadRows({
   childrenByParent,
   now,
   id,
+  surface = "sidebar",
   activeThreadId,
   showRunningChildrenWhenCollapsed = false,
   parentProjectId,
@@ -304,7 +306,7 @@ function ChildThreadRows({
             <ul
               id={descendantsId}
               aria-label={`${listLabel} of ${threadDisplayTitle(child)}`}
-              data-grandchild-thread-list={depth === 1 ? "sidebar" : undefined}
+              data-grandchild-thread-list={depth === 1 ? surface : undefined}
               className="ml-3 flex flex-col border-l border-border"
             >
               {renderRows(visibleDescendants, depth + 1, path, child.projectId)}
@@ -318,9 +320,9 @@ function ChildThreadRows({
     <ul
       id={id}
       aria-label="Child threads"
-      data-child-thread-list="sidebar"
+      data-child-thread-list={surface}
       onContextMenu={(event) => event.stopPropagation()}
-      className="ml-4 mt-1 flex flex-col border-l border-border"
+      className={cn("flex flex-col", surface === "sidebar" && "ml-4 mt-1 border-l border-border")}
     >
       {renderRows(visibleThreads, 1, new Set(), parentProjectId)}
     </ul>

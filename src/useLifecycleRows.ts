@@ -14,7 +14,7 @@ export interface LifecycleRows {
    * thread resolves as Active, so work that skips settled threads waits.
    */
   loaded: boolean;
-  refresh(): Promise<void>;
+  refreshAfterWrite(): Promise<void>;
 }
 
 const lifecycleCache = createCachedRpcState(STORAGE_KEYS.lifecycle.key, lifecycleRowsCodec);
@@ -35,7 +35,7 @@ const UNLOADED_RETRY_MS = 30_000;
 export function useLifecycleRows(): LifecycleRows {
   const rpc = useRpc<typeof bbSidebarRpcContract>();
   const [saved] = useState(() => lifecycleCache.read(rpc));
-  const { data, refresh } = useSidebarRead("listLifecycle");
+  const { data, refresh, refreshAfterWrite } = useSidebarRead("listLifecycle");
   const fresh = useMemo(() => (data ? new Map(data.rows.map((row) => [row.threadId, row] as const)) : null), [data]);
   useEffect(() => {
     if (fresh) lifecycleCache.write(rpc, fresh);
@@ -66,5 +66,5 @@ export function useLifecycleRows(): LifecycleRows {
     return () => window.clearInterval(timer);
   }, [refresh, loaded]);
 
-  return useMemo(() => ({ rows, loaded, refresh }), [rows, loaded, refresh]);
+  return useMemo(() => ({ rows, loaded, refreshAfterWrite }), [rows, loaded, refreshAfterWrite]);
 }

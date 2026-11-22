@@ -216,8 +216,8 @@ describe("card metadata", () => {
 
   // Not exactly 3h: the card's clock is quantized to the minute, so a
   // timestamp sitting on a bucket boundary legitimately reads one unit lower.
-  it("shows how long ago the thread was touched", async () => {
-    render([thread({ id: "thr_t", updatedAt: Date.now() - (3 * 3_600_000 + 60_000) })]);
+  it("keeps the age of the last turn when bb updates pin or read state", async () => {
+    render([thread({ id: "thr_t", updatedAt: Date.now(), latestAttentionAt: Date.now() - (3 * 3_600_000 + 60_000) })]);
     expect(await screen.findByText("3h")).toBeDefined();
   });
 
@@ -348,7 +348,7 @@ describe("card metadata", () => {
       thread({
         id: "thr_new",
         indicator: "something-bb-ships-later" as never,
-        updatedAt: Date.now() - (3 * 3_600_000 + 60_000),
+        latestAttentionAt: Date.now() - (3 * 3_600_000 + 60_000),
       }),
     ]);
     expect(await screen.findByText("3h")).toBeDefined();
@@ -370,7 +370,7 @@ describe("card metadata", () => {
             indicatorLabel: "Unread thread succeeded",
             isUnread: true,
           }),
-          thread({ id: "thr_clean", title: "No draft", updatedAt: Date.now() - (3 * 3_600_000 + 60_000) }),
+          thread({ id: "thr_clean", title: "No draft", latestAttentionAt: Date.now() - (3 * 3_600_000 + 60_000) }),
         ],
         projects: [{ id: "proj_1", name: "bb", isPersonal: false, href: "", settingsHref: "" }],
       },

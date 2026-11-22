@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderSlot } from "./test-slot";
@@ -9,6 +10,27 @@ vi.mock("sonner", async () => (await import("./test-inbox")).sonnerMock());
 
 await loadInboxApp();
 
+function renderWithSortSettings(
+  threads: PluginSidebarThread[],
+  projects = [{ id: "proj_1", name: "bb", isPersonal: false, href: "", settingsHref: "" }],
+) {
+  let settings = { ...DEFAULT_SIDEBAR_SETTINGS, inactiveThreadsEnabled: false };
+  return renderSlot(inbox, listProps, {
+    sidebarThreads: { status: "ready", threads, projects },
+    rpc: {
+      listLifecycle: () => ({ rows: [] }),
+      getSidebarSettings: () => settings,
+      updateSidebarSettings: (input) => {
+        const pick = input as Partial<typeof settings> & { activeSortModeIfUnset?: typeof settings.activeSortMode };
+        settings = {
+          ...settings,
+          activeSortMode: pick.activeSortMode ?? settings.activeSortMode ?? pick.activeSortModeIfUnset ?? null,
+        };
+        return settings;
+      },
+    },
+  });
+}
 describe("ThreadInbox", () => {
   it("shows active threads in a collapsible Active shelf", () => {
     render([thread({ id: "a", title: "First active" }), thread({ id: "b", title: "Second active" })]);
@@ -59,18 +81,19 @@ describe("ThreadInbox", () => {
           thread({
             id: "recent",
             title: "Recent work",
-            updatedAt: now - 60 * 60 * 1_000,
+            latestAttentionAt: now - 60 * 60 * 1_000,
           }),
           thread({
             id: "stale",
             title: "Stale work",
-            updatedAt: now - 7 * 60 * 60 * 1_000,
+            updatedAt: now,
+            latestAttentionAt: now - 7 * 60 * 60 * 1_000,
           }),
           thread({
             id: "stale-pin",
             title: "Pinned old work",
             isPinned: true,
-            updatedAt: now - 7 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 7 * 60 * 60 * 1_000,
           }),
         ],
         projects: [{ id: "proj_1", name: "bb", isPersonal: false, href: "", settingsHref: "" }],
@@ -138,12 +161,12 @@ describe("ThreadInbox", () => {
           thread({
             id: "seven-hours",
             title: "Seven hours old",
-            updatedAt: now - 7 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 7 * 60 * 60 * 1_000,
           }),
           thread({
             id: "nine-hours",
             title: "Nine hours old",
-            updatedAt: now - 9 * 60 * 60 * 1_000,
+            latestAttentionAt: now - 9 * 60 * 60 * 1_000,
           }),
         ],
         projects: [{ id: "proj_1", name: "bb", isPersonal: false, href: "", settingsHref: "" }],
@@ -156,7 +179,7 @@ describe("ThreadInbox", () => {
   });
 
   it("sorts active threads from the subtle header menu", async () => {
-    render(
+    renderWithSortSettings(
       [
         thread({
           id: "alpha-new",
@@ -229,10 +252,10 @@ describe("ThreadInbox", () => {
         .getAllByRole("listitem")
         .map((row) => row.textContent),
     ).toEqual([
+      expect.stringContaining("Alpha new"),
       expect.stringContaining("Alpha old"),
       expect.stringContaining("Beta new"),
       expect.stringContaining("Beta old"),
-      expect.stringContaining("Alpha new"),
     ]);
     expect(rowLinks(activeShelf).every((link) => link.getAttribute("aria-keyshortcuts") === null)).toBe(true);
 
@@ -307,7 +330,7 @@ describe("ThreadInbox", () => {
 
   it("migrates the previous project grouping preference", async () => {
     window.localStorage.setItem("bb-sidebar:active-grouping:v1", "true");
-    render([thread({ id: "saved", title: "Saved grouping" })]);
+    renderWithSortSettings([thread({ id: "saved", title: "Saved grouping" })]);
 
     expect(
       screen.getByRole("button", {

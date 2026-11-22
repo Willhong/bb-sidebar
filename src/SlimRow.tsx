@@ -58,7 +58,7 @@ export const SlimRow = memo(function SlimRow({
   const projectName = projectNameById.get(thread.projectId) ?? null;
   const projectIconUrl = iconUrl(thread.projectId, projectIconRevision);
   const onPark = () => parkThread(thread);
-  const onSettle = () => settleThread(thread);
+  const onSettle = () => void settleThread(thread);
   const onSnooze = (until: number) => snoozeThread(thread, until);
   const onRestore = () =>
     shelf === "parked"

@@ -7,6 +7,7 @@ import { createThreadPortActions } from "./thread-ports";
 import { createThreadPullRequests } from "./thread-pull-requests";
 import { createTitleRegenerator } from "./regenerate-title";
 import { AUTO_TITLE_RECOVERY_MIGRATION, createAutoTitleRecovery } from "./auto-title";
+import { finishForkImport, rewindForkMigrations } from "./server-fork-import";
 import { createServerSettings, INSTALL_DEFAULTS_MIGRATIONS } from "./server-settings";
 import { createServerLifecycle, LIFECYCLE_BACKFILLS_MIGRATION } from "./server-lifecycle";
 import { createServerProjectIcons } from "./server-project-icons";
@@ -129,7 +130,9 @@ export default async function plugin(bb: BbPluginApi) {
   const threadPullRequests = createThreadPullRequests(ctx.bb);
 
   const regenerateTitle = createTitleRegenerator(ctx.bb);
+  rewindForkMigrations(ctx.db);
   ctx.bb.storage.migrate(ctx.db, migrations);
+  finishForkImport(ctx.db);
   createAutoTitleRecovery(ctx.bb, regenerateTitle);
   const settings = await createServerSettings(ctx);
   const icons = createServerProjectIcons(ctx);

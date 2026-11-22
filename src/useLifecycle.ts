@@ -122,7 +122,7 @@ function runningRowStatusThread(
 export function useLifecycle(threads: readonly PluginSidebarThread[], lifecycleRows: LifecycleRows): LifecycleApi {
   const recovery = useLimitActions();
   const rpc = useRpc<typeof bbSidebarRpcContract>();
-  const { rows } = lifecycleRows;
+  const { rows, refreshAfterWrite } = lifecycleRows;
   const [now, setNow] = useState(() => Date.now());
   // Keyed by membership, so the API below keeps its identity across the
   // thread updates that do not change who is waiting on a child.
@@ -168,8 +168,7 @@ export function useLifecycle(threads: readonly PluginSidebarThread[], lifecycleR
       }
       return askingParentIds.has(thread.id) ? { ...signals, hasPendingInteraction: true } : signals;
     };
-    // One mutation per thread at a time. The write publishes on the realtime
-    // channel, and that subscription refreshes every client after success.
+    // One mutation per thread at a time; lifecycle writes invalidate the shared read.
     const mutate = async (request: LifecycleMutationRequest): Promise<boolean> => {
       const { method, threadId } = request;
       // Every way to shelve a thread ends here, Undo included.
@@ -206,6 +205,9 @@ export function useLifecycle(threads: readonly PluginSidebarThread[], lifecycleR
           const { reclaim, undoToken } = await rpc.call("settle", { threadId });
           settleUndoToken = undoToken;
           parkReminder = describeReclaim(reclaim);
+          // The HTTP reply can arrive without the socket invalidation. Reuse
+          // the shared query so this client can move the row on success too.
+          await refreshAfterWrite();
         } else if (method === "park") {
           const { reclaim } = await rpc.call("park", { threadId });
           parkReminder = describeReclaim(reclaim);
@@ -322,5 +324,5 @@ export function useLifecycle(threads: readonly PluginSidebarThread[], lifecycleR
       unsnooze: (threadId) => mutate({ method: "unsnooze", threadId }),
       snooze: (threadId, snoozedUntil) => mutate({ method: "snooze", threadId, snoozedUntil }),
     };
-  }, [askingParentIds, now, rows, rpc, recovery]);
+  }, [askingParentIds, now, rows, rpc, recovery, refreshAfterWrite]);
 }

@@ -110,11 +110,12 @@ describe("sidebar settings", () => {
     localStorage.setItem("bb-sidebar:active-sort:v1", "project");
     localStorage.setItem("bb-sidebar:single-thread-project-grouping:v1", "false");
     localStorage.setItem("bb-sidebar:shelf-expansion:v1", JSON.stringify({ settled: true, archived: true }));
-    let settings = {
+    let settings: typeof defaultSidebarSettings = {
       ...defaultSidebarSettings,
       projectColorsEnabled: true,
+      activeSortMode: "project",
       inactiveThreadsEnabled: false,
-      threadDisplay: "compact-working" as const,
+      threadDisplay: "compact-working",
       compactWorkingThreads: true,
     };
     const rendered = renderSlot(inbox, listProps, {
@@ -143,6 +144,10 @@ describe("sidebar settings", () => {
       },
       rpc: {
         getSidebarSettings: () => settings,
+        updateSidebarSettings: (input) => {
+          settings = { ...settings, ...(input as Partial<typeof settings>) };
+          return settings;
+        },
         getProjectColors: () => ({ colors: {} }),
         listLifecycle: () => ({ rows: [{ threadId: "settled", settledAt: 200, snoozedUntil: null, snoozedAt: null }] }),
       },

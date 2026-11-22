@@ -146,8 +146,18 @@ export function createServerHandlers(
     async getSidebarSettings() {
       return readSidebarSettings();
     },
-    async updateSidebarSettings(values) {
+    async updateSidebarSettings({ activeSortModeIfUnset, ...values }) {
       const stored = readSidebarSettings();
+      // A second device may arrive with a stale device-local sort preference.
+      // Only an explicit user pick may overwrite an existing server choice.
+      if (
+        stored.activeSortMode === null &&
+        values.activeSortMode === undefined &&
+        activeSortModeIfUnset !== undefined
+      ) {
+        values.activeSortMode = activeSortModeIfUnset;
+      }
+      if (Object.keys(values).length === 0) return stored;
       const next = { ...stored, ...values };
       // Keep the legacy switch in step with thread display, both ways.
       if (values.threadDisplay !== undefined) next.compactWorkingThreads = values.threadDisplay !== "full";

@@ -156,10 +156,8 @@ export function createServerPolicy(
   let unansweredThreadIds = new Set<string>();
 
   const evaluatePolicies = (): Promise<string[]> => {
-    if (policyEvaluation !== null) {
-      policyEvaluationQueued = true;
-      return policyEvaluation;
-    }
+    // The schedule and clients share a pass. Only a policy edit needs another one.
+    if (policyEvaluation !== null) return policyEvaluation;
     const evaluation = (async () => {
       const settingsRevision = policySettingsRevision;
       const fullRecheck = fullRecheckPending;
@@ -335,6 +333,7 @@ export function createServerPolicy(
   const settingsChanged = () => {
     policySettingsRevision += 1;
     fullRecheckPending = true;
+    if (policyEvaluation !== null) policyEvaluationQueued = true;
   };
 
   return { evaluatePolicies, settingsChanged };

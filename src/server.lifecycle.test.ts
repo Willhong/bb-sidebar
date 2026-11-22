@@ -12,6 +12,23 @@ import {
 } from "./test-server";
 
 describe("lifecycle RPC", () => {
+  it("notifies Pokémon once after a manual settle is saved, and tolerates a missing plugin", async () => {
+    const harness = await loadPlugin();
+    let persisted = false;
+    harness.inspection.sdk.stub("plugins.callRpc", async ({ pluginId }) => {
+      if (pluginId !== "pokemon") throw new Error(`Unexpected RPC ${pluginId}`);
+      const lifecycle = (await harness.behavior.callRpc("listLifecycle", {})) as LifecycleListResult;
+      persisted = lifecycle.rows.some((row) => row.threadId === "thr_1" && row.settledAt !== null);
+      throw new Error("Pokémon is not installed");
+    });
+
+    await expect(harness.behavior.callRpc("settle", { threadId: "thr_1" })).resolves.toMatchObject({ ok: true });
+    await expect.poll(() => persisted).toBe(true);
+    expect(harness.inspection.sdk.callsTo("plugins.callRpc")).toEqual([
+      [expect.objectContaining({ pluginId: "pokemon", method: "catchSettledThread", input: { threadId: "thr_1" } })],
+    ]);
+  });
+
   it("settles and restores a thread", async () => {
     const harness = await loadPlugin();
 
