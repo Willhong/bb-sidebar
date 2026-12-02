@@ -141,6 +141,7 @@ export function createServerPolicy(
   let policyEvaluationQueued = false;
 
   let policySettingsRevision = 0;
+  let lastCompletedPolicyAt = 0;
 
   // A settled thread is done. Ordinary passes only re-decide live threads; one
   // the policy settled is looked at again only after a rule changes, or on the
@@ -158,6 +159,7 @@ export function createServerPolicy(
   const evaluatePolicies = (): Promise<string[]> => {
     // The schedule and clients share a pass. Only a policy edit needs another one.
     if (policyEvaluation !== null) return policyEvaluation;
+    const startedAtRevision = policySettingsRevision;
     const evaluation = (async () => {
       const settingsRevision = policySettingsRevision;
       const fullRecheck = fullRecheckPending;
@@ -327,14 +329,25 @@ export function createServerPolicy(
         );
       });
     });
+    void settledEvaluation.then(
+      () => {
+        if (startedAtRevision === policySettingsRevision) lastCompletedPolicyAt = Date.now();
+      },
+      () => {},
+    );
     policyEvaluation = settledEvaluation;
     return settledEvaluation;
   };
   const settingsChanged = () => {
+    lastCompletedPolicyAt = 0;
     policySettingsRevision += 1;
     fullRecheckPending = true;
     if (policyEvaluation !== null) policyEvaluationQueued = true;
   };
 
-  return { evaluatePolicies, settingsChanged };
+  const evaluatePoliciesForClient = () =>
+    policyEvaluation ??
+    (lastCompletedPolicyAt && Date.now() - lastCompletedPolicyAt < 60_000 ? Promise.resolve([]) : evaluatePolicies());
+
+  return { evaluatePolicies, evaluatePoliciesForClient, settingsChanged };
 }

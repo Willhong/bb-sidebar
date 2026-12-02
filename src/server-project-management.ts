@@ -1,7 +1,7 @@
 import type { ServerContext, ServerHandlers } from "./server-context";
 import type { createServerProjectIcons } from "./server-project-icons";
 import { PROJECT_ICONS_CHANNEL } from "./contract";
-import { PROJECT_COLORS_TAG, PROJECTS_TAG } from "./rpc-tags";
+import { PROJECT_COLORS_TAG, PROJECTS_TAG, PROJECT_ICONS_TAG } from "./rpc-tags";
 
 export function createServerProjectManagement(ctx: ServerContext, icons: ReturnType<typeof createServerProjectIcons>) {
   const { defaultProjectHostIds, clearProjectIconCache } = icons;
@@ -41,6 +41,8 @@ export function createServerProjectManagement(ctx: ServerContext, icons: ReturnT
       }
       await ctx.bb.sdk.projects.sources.add({ projectId, hostId, path, type: "local_path" });
       defaultProjectHostIds.delete(projectId);
+      clearProjectIconCache(projectId);
+      ctx.bb.rpc.experimental_invalidate([PROJECT_ICONS_TAG]);
       ctx.bb.realtime.publish(PROJECT_ICONS_CHANNEL, { projectId });
       return { ok: true as const };
     },
@@ -60,6 +62,7 @@ export function createServerProjectManagement(ctx: ServerContext, icons: ReturnT
       })();
       defaultProjectHostIds.delete(projectId);
       clearProjectIconCache(projectId);
+      ctx.bb.rpc.experimental_invalidate([PROJECT_ICONS_TAG]);
       ctx.bb.realtime.publish(PROJECT_ICONS_CHANNEL, { projectId });
       ctx.bb.rpc.experimental_invalidate([PROJECTS_TAG, PROJECT_COLORS_TAG]);
       return { ok: true as const };

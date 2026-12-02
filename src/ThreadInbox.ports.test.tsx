@@ -205,7 +205,9 @@ it("marks only the owning thread without a count and clears its icon when the po
       getOpenPorts: () => ({ groups }),
     },
   });
-  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
   expect(screen.getByRole("img", { name: label })).toBeTruthy();
   groups = [];
   await act(async () => {

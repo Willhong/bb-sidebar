@@ -43,19 +43,23 @@ export function useLifecycleRows(): LifecycleRows {
   const rows = fresh ?? saved ?? NO_ROWS;
   const loaded = fresh !== null || saved !== null;
 
-  // One policy pass per mounted sidebar gives a freshly opened client current
-  // state immediately. The backend coalesces concurrent clients and does the
-  // thread and PR work in one batch.
+  // Let the initial sidebar render and its reads finish before checking policy.
   useEffect(() => {
-    void rpc
-      .call("evaluateAutoSettle", {})
-      .then(({ changedThreadIds }) => {
-        if (changedThreadIds.length > 0) void refresh();
-      })
-      .catch(() => {
-        void 0; // A backend generation can briefly lag the app bundle during reload.
-        // The scheduled evaluator and its invalidation will reconcile later.
-      });
+    let disposed = false;
+    const timer = window.setTimeout(() => {
+      void rpc
+        .call("evaluateAutoSettle", { deferred: true })
+        .then(({ changedThreadIds }) => {
+          if (!disposed && changedThreadIds.length > 0) void refresh();
+        })
+        .catch(() => {
+          // The scheduled evaluator will reconcile after a temporary failure.
+        });
+    }, 10_000);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
   }, [refresh, rpc]);
 
   useEffect(() => {

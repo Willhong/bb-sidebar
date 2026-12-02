@@ -1,3 +1,4 @@
+import { ProjectIconPresenceProvider } from "./ProjectFavicon";
 import { useSidebarThreads, useProviders } from "./bb-sdk";
 import { STORAGE_KEYS } from "./lib/storage-keys";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -70,9 +71,11 @@ export function ThreadInbox(props: PluginThreadListProps) {
   const lifecycleRows = useLifecycleRows();
   const { settled, portScope } = useLiveThreads(snapshot.threads, lifecycleRows);
   return (
-    <RateLimitsProvider threads={snapshot.threads} settledThreadIds={settled}>
-      <ThreadInboxContent {...props} snapshot={snapshot} lifecycleRows={lifecycleRows} portScope={portScope} />
-    </RateLimitsProvider>
+    <ProjectIconPresenceProvider>
+      <RateLimitsProvider threads={snapshot.threads} settledThreadIds={settled}>
+        <ThreadInboxContent {...props} snapshot={snapshot} lifecycleRows={lifecycleRows} portScope={portScope} />
+      </RateLimitsProvider>
+    </ProjectIconPresenceProvider>
   );
 }
 

@@ -24,6 +24,7 @@ import {
   INBOX_ORDER_TAG,
   LIFECYCLE_TAG,
   PROJECT_COLORS_TAG,
+  PROJECT_ICONS_TAG,
   PROJECTS_TAG,
   SIDE_CHATS_TAG,
   SIDEBAR_SETTINGS_TAG,
@@ -143,6 +144,7 @@ function taggedRead<Method extends keyof SidebarRpc>(tags: readonly string[]) {
 }
 
 const sidebarReads = {
+  listProjectIconPresence: taggedRead<"listProjectIconPresence">([PROJECT_ICONS_TAG, PROJECTS_TAG]),
   getProjectColors: taggedRead<"getProjectColors">([PROJECT_COLORS_TAG]),
   getSidebarSettings: taggedRead<"getSidebarSettings">([SIDEBAR_SETTINGS_TAG]),
   listProjects: taggedRead<"listProjects">([PROJECTS_TAG]),

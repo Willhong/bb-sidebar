@@ -1,8 +1,20 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useSidebarRead } from "./bb-sdk";
 import { cn } from "./lib/utils";
 import { projectMonogramColor, projectMonogramLetter } from "./project-monogram";
 import { PROJECT_ICON_MISSING_HEADER } from "./project-icons";
 import { useProjectColor, useProjectStripeColor, type ProjectStripeView } from "./ProjectColors";
+
+const IconPresenceContext = createContext<Record<string, string | false | null> | null | undefined>(undefined);
+
+export function ProjectIconPresenceProvider({ children }: { children: ReactNode }) {
+  const { data, error } = useSidebarRead("listProjectIconPresence");
+  return (
+    <IconPresenceContext.Provider value={error ? null : (data?.projects ?? {})}>
+      {children}
+    </IconPresenceContext.Provider>
+  );
+}
 
 // Keyed by the icon route URL. A loaded entry holds the attempt URL that
 // succeeded. A failure is retried with backoff instead of blocking the icon
@@ -129,6 +141,13 @@ export function ProjectFavicon({
   fallback?: ReactNode;
   projectId?: string;
 }) {
+  const presence = useContext(IconPresenceContext);
+  const id = src ? new URL(src, "http://localhost").searchParams.get("projectId") : null;
+  const knownMissing = presence != null && id !== null && presence[id] === false;
+  const version = id && presence ? presence[id] : null;
+  if (src && typeof version === "string") {
+    src = `${src}${src.includes("?") ? "&" : "?"}content=${version}`;
+  }
   if (fallback === undefined) {
     fallback = name ? <ProjectMonogram name={name} projectId={projectId} className={className} /> : null;
   }
@@ -141,7 +160,13 @@ export function ProjectFavicon({
     const timer = setTimeout(rerender, retryAt - Date.now());
     return () => clearTimeout(timer);
   }, [src, retryAt]);
-  if (!src || retryAt !== null) return fallback;
+  if (
+    !src ||
+    knownMissing ||
+    (presence !== undefined && presence !== null && id !== null && !(id in presence)) ||
+    retryAt !== null
+  )
+    return fallback;
 
   const loadedUrl = loadedSources.get(src);
   if (loadedUrl) {

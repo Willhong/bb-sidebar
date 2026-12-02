@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { ServerContext } from "./server-context";
 import { bbSidebarRpcContract } from "./contract";
@@ -171,9 +172,24 @@ export default async function plugin(bb: BbPluginApi) {
     if (!icon) return context.body(null, 404, { "cache-control": "no-store", [PROJECT_ICON_MISSING_HEADER]: "1" });
     const body =
       icon.contentEncoding === "base64" ? Uint8Array.from(Buffer.from(icon.content, "base64")).buffer : icon.content;
+    const etag = `"${createHash("sha256")
+      .update(typeof body === "string" ? body : Buffer.from(body))
+      .digest("hex")}"`;
+    const headers = {
+      "cache-control": "private, max-age=3600",
+      etag,
+    };
+    const matches = context.req
+      .header("if-none-match")
+      ?.split(",")
+      .some((value) => {
+        const candidate = value.trim().replace(/^W\//, "");
+        return candidate === "*" || candidate === etag;
+      });
+    if (matches) return new Response(null, { status: 304, headers });
     return new Response(body, {
       headers: {
-        "cache-control": "private, max-age=0, must-revalidate",
+        ...headers,
         "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
         "content-type": icon.mimeType,
         "x-content-type-options": "nosniff",

@@ -166,7 +166,9 @@ export function OpenPortsProvider({ scope, children }: { scope: PortScanScope; c
       clearTimeout(timer);
       void refresh();
     };
-    void refresh();
+    // Thread hydration can change the live workspace set several times in a
+    // single startup. Wait briefly for the latest set before scanning it.
+    timer = setTimeout(refresh, 50);
     return () => {
       disposed = true;
       refreshRef.current = () => {};

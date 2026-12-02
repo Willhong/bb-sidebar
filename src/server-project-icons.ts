@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import type { ServerContext, ServerHandlers } from "./server-context";
+import { resizeProjectIcon } from "./server-icon-resize";
 import {
   PROJECT_ICON_CANDIDATES,
   extractProjectIconHref,
@@ -11,6 +13,7 @@ import {
   rankDiscoveredProjectIcons,
 } from "./project-icon-discovery";
 import { PROJECT_ICONS_CHANNEL } from "./contract";
+import { PROJECT_ICONS_TAG } from "./rpc-tags";
 interface StoredProjectIconRow {
   project_id: string;
   path: string;
@@ -198,13 +201,13 @@ export function createServerProjectIcons(ctx: ServerContext) {
     const cacheKey = `${projectId}\0${environmentId ?? ""}`;
     const upload = readProjectIconUpload(projectId);
     if (upload) {
-      const icon = {
+      const icon = await resizeProjectIcon({
         content: upload.content_base64,
         contentEncoding: "base64" as const,
         mimeType: upload.mime_type,
         path: upload.filename,
         sizeBytes: upload.size_bytes,
-      };
+      });
       if (projectIconGeneration(projectId) === generation) {
         projectIconCache.set(cacheKey, {
           expiresAt: Date.now() + PROJECT_ICON_CACHE_MS,
@@ -273,6 +276,7 @@ export function createServerProjectIcons(ctx: ServerContext) {
     if (!icon && unavailable) {
       throw new Error(`Project icon files for ${projectId} could not be read`);
     }
+    if (icon) icon = await resizeProjectIcon(icon);
     if (projectIconGeneration(projectId) === generation) {
       projectIconCache.set(cacheKey, {
         expiresAt: Date.now() + (icon ? PROJECT_ICON_CACHE_MS : PROJECT_ICON_MISS_CACHE_MS),
@@ -301,6 +305,20 @@ export function createServerProjectIcons(ctx: ServerContext) {
   };
 
   const handlers = {
+    async listProjectIconPresence() {
+      const projects = await ctx.bb.sdk.projects.list();
+      const entries = await Promise.all(
+        projects.map(async (project) => {
+          try {
+            const icon = await resolveProjectIcon(project.id, null);
+            return [project.id, icon ? createHash("sha256").update(icon.content).digest("hex") : false] as const;
+          } catch {
+            return [project.id, null] as const;
+          }
+        }),
+      );
+      return { projects: Object.fromEntries(entries) };
+    },
     async listProjectIconSettings() {
       const projects = await ctx.bb.sdk.projects.list();
       return {
@@ -364,6 +382,7 @@ export function createServerProjectIcons(ctx: ServerContext) {
         })();
       }
       clearProjectIconCache(projectId);
+      ctx.bb.rpc.experimental_invalidate([PROJECT_ICONS_TAG]);
       ctx.bb.realtime.publish(PROJECT_ICONS_CHANNEL, { projectId });
       return { customPath: normalized, customUploadName: null };
     },
@@ -397,6 +416,7 @@ export function createServerProjectIcons(ctx: ServerContext) {
         ctx.db.prepare(`DELETE FROM project_icons WHERE project_id = ?`).run(projectId);
       })();
       clearProjectIconCache(projectId);
+      ctx.bb.rpc.experimental_invalidate([PROJECT_ICONS_TAG]);
       ctx.bb.realtime.publish(PROJECT_ICONS_CHANNEL, { projectId });
       return {
         customPath: null,
@@ -405,7 +425,11 @@ export function createServerProjectIcons(ctx: ServerContext) {
     },
   } satisfies Pick<
     ServerHandlers,
-    "listProjectIconSettings" | "searchProjectIconFiles" | "setProjectIcon" | "uploadProjectIcon"
+    | "listProjectIconPresence"
+    | "listProjectIconSettings"
+    | "searchProjectIconFiles"
+    | "setProjectIcon"
+    | "uploadProjectIcon"
   >;
 
   return { resolveProjectIcon, clearProjectIconCache, defaultProjectHostIds, handlers };

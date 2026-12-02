@@ -43,6 +43,7 @@ describe("lifecycle rows through bb's query cache", () => {
   });
 
   it("rereads when a change lands while an older lifecycle read is in flight", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const policyPass = deferred<{ changedThreadIds: string[] }>();
     const beforeChange = deferred<Rows>();
     let reads = 0;
@@ -59,7 +60,10 @@ describe("lifecycle rows through bb's query cache", () => {
       },
     });
     await waitFor(() => expect(activeTitles()).toEqual(["Work a", "Work b"]));
-    // The mount's policy pass reports a change, so the sidebar rereads.
+    // The deferred mount pass reports a change, so the sidebar rereads.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
     policyPass.resolve({ changedThreadIds: ["b"] });
     await vi.waitFor(() => expect(reads).toBe(2));
     // A settle lands while the server is answering that read from before it.
@@ -68,6 +72,7 @@ describe("lifecycle rows through bb's query cache", () => {
     await settle;
     await waitFor(() => expect(activeTitles()).toEqual(["Work b"]));
     expect(reads).toBe(3);
+    vi.useRealTimers();
   });
 
   it("retries a first lifecycle read the server refused until one lands", async () => {

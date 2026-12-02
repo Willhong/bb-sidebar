@@ -47,6 +47,7 @@ export function ProjectAppearanceSettings() {
   const loadRequestSeq = useRef(0);
   const [iconSettings, setIconSettings] = useState<ProjectIconSetting[]>([]);
   const directory = useSidebarRead("listProjects");
+  const iconPresence = useSidebarRead("listProjectIconPresence");
   const projects: ProjectChoice[] = directory.data?.projects ?? [];
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [iconsLoading, setIconsLoading] = useState(true);
@@ -181,9 +182,12 @@ export function ProjectAppearanceSettings() {
       {icon ? (
         <div className="flex items-center gap-3 px-4 py-2.5">
           <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
-            {!previewFailed ? (
+            {!previewFailed &&
+            (iconPresence.error ||
+              typeof iconPresence.data?.projects[icon.id] === "string" ||
+              iconPresence.data?.projects[icon.id] === null) ? (
               <img
-                src={projectIconUrl(icon.id, revision)}
+                src={`${projectIconUrl(icon.id, revision)}&content=${iconPresence.data?.projects[icon.id] ?? "unknown"}`}
                 alt=""
                 className="size-full object-contain p-1"
                 onError={() => setPreviewFailed(true)}

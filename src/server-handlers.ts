@@ -274,8 +274,8 @@ export function createServerHandlers(
       ctx.bb.rpc.experimental_invalidate([INBOX_ORDER_TAG]);
       return { inboxThreadIds: readInboxOrder() };
     },
-    async evaluateAutoSettle() {
-      return { changedThreadIds: await evaluatePolicies() };
+    async evaluateAutoSettle({ deferred }) {
+      return { changedThreadIds: await (deferred ? policy.evaluatePoliciesForClient() : evaluatePolicies()) };
     },
   } satisfies Pick<
     ServerHandlers,

@@ -36,9 +36,11 @@ async function show(scope: PortScanScope = live("env_a")) {
   await act(async () => {
     view = render(tree(scope));
   });
+  await tick(50);
   return Object.assign(commits, {
     rescope: async (next: PortScanScope) => {
       await act(async () => view.rerender(tree(next)));
+      await tick(50);
     },
   });
 }
@@ -54,6 +56,27 @@ async function changeVisibility(next: DocumentVisibilityState) {
   });
 }
 describe("port polling", () => {
+  it("coalesces workspace changes during startup", async () => {
+    const view = render(
+      <OpenPortsProvider scope={live("env_a")}>
+        <span />
+      </OpenPortsProvider>,
+    );
+    view.rerender(
+      <OpenPortsProvider scope={live("env_a", "env_b")}>
+        <span />
+      </OpenPortsProvider>,
+    );
+    view.rerender(
+      <OpenPortsProvider scope={live("env_a", "env_b", "env_c")}>
+        <span />
+      </OpenPortsProvider>,
+    );
+    expect(mocks.rpc.call).not.toHaveBeenCalled();
+    await tick(50);
+    expect(mocks.rpc.call).toHaveBeenCalledTimes(1);
+    expect(mocks.rpc.call).toHaveBeenCalledWith("getOpenPorts", { environmentIds: ["env_a", "env_b", "env_c"] });
+  });
   it("does not rerender consumers for equal results, but publishes ownership changes and failures", async () => {
     const commits = await show();
     expect(screen.getByRole("img", { name: "Open ports started by this thread" })).toBeTruthy();

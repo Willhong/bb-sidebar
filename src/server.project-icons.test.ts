@@ -102,6 +102,17 @@ describe("project icons", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/svg+xml");
     await expect(response.text()).resolves.toBe("<svg/>");
+    const etag = response.headers.get("etag");
+    expect(etag).toMatch(/^"[a-f0-9]{64}"$/);
+    expect(response.headers.get("cache-control")).toBe("private, max-age=3600");
+    const cached = await harness.behavior.fetchHttp("GET", "/project-icon?projectId=proj_1", {
+      headers: { "if-none-match": etag! },
+    });
+    expect(cached.status).toBe(304);
+    expect(await cached.text()).toBe("");
+    await expect(harness.behavior.callRpc("listProjectIconPresence", {})).resolves.toEqual({
+      projects: { proj_1: expect.stringMatching(/^[a-f0-9]{64}$/) },
+    });
   });
 
   it("serves an automatically discovered favicon through the local route", async () => {
@@ -219,6 +230,7 @@ describe("project icons", () => {
       sdk: {
         projects: {
           get: async () => project,
+          list: async () => [project],
           files: async () => ({ files: [], truncated: false }),
           fileContent: async () => {
             throw new Error("not found");
@@ -229,6 +241,9 @@ describe("project icons", () => {
     await plugin(bb);
     disposers.push(() => harness.lifecycle.dispose());
 
+    await expect(harness.behavior.callRpc("listProjectIconPresence", {})).resolves.toEqual({
+      projects: { proj_1: false },
+    });
     const response = await harness.behavior.fetchHttp("GET", "/project-icon?projectId=proj_1");
     expect(response.status).toBe(404);
     // The app waits an hour before asking again only when the 404 carries this mark.

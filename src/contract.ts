@@ -374,8 +374,12 @@ export const bbSidebarRpcContract = defineRpcContract({
     output: z.object({ inboxThreadIds: z.array(z.string()) }).strict(),
   },
   evaluateAutoSettle: {
-    input: z.object({}).strict(),
+    input: z.object({ deferred: z.boolean().optional() }).strict(),
     output: z.object({ changedThreadIds: z.array(z.string()) }).strict(),
+  },
+  listProjectIconPresence: {
+    input: z.object({}).strict(),
+    output: z.object({ projects: z.record(z.string(), z.union([z.string(), z.literal(false), z.null()])) }).strict(),
   },
   listProjectIconSettings: {
     input: z.object({}).strict(),
