@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "./server";
 import {
@@ -15,6 +15,94 @@ import {
 } from "./test-server";
 
 describe("automatic settle evaluation", () => {
+  it("returns changed thread IDs when a deferred evaluation finishes quickly", async () => {
+    const old = Date.now() - 4 * 86400000;
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "bb-sidebar",
+      sdk: {
+        projects: {
+          list: async () =>
+            projectsWith([projectThread({ id: "thr_fast", createdAt: old, updatedAt: old, latestAttentionAt: old })]),
+        },
+        plugins: { getSettings: settleQuietThreads },
+      },
+    });
+    await plugin(bb);
+    disposers.push(() => harness.lifecycle.dispose());
+    await expect(harness.behavior.callRpc("evaluateAutoSettle", { deferred: true })).resolves.toEqual({
+      changedThreadIds: ["thr_fast"],
+    });
+  });
+
+  it("returns promptly for a slow deferred evaluation and finishes it in the background", async () => {
+    const old = Date.now() - 4 * 86400000;
+    const held = deferred<void>();
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "bb-sidebar",
+      sdk: {
+        projects: {
+          list: async () => {
+            await held.promise;
+            return projectsWith([
+              projectThread({ id: "thr_slow", createdAt: old, updatedAt: old, latestAttentionAt: old }),
+            ]);
+          },
+        },
+        plugins: { getSettings: settleQuietThreads },
+      },
+    });
+    await plugin(bb);
+    disposers.push(() => harness.lifecycle.dispose());
+
+    const started = performance.now();
+    await expect(harness.behavior.callRpc("evaluateAutoSettle", { deferred: true })).resolves.toEqual({
+      changedThreadIds: [],
+    });
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(harness.inspection.sdk.callsTo("threads.stop")).toHaveLength(0);
+    const completion = harness.behavior.callRpc("evaluateAutoSettle", {});
+    held.resolve();
+    await expect(completion).resolves.toEqual({ changedThreadIds: ["thr_slow"] });
+    expect(harness.inspection.experimental_rpcInvalidations).toContainEqual(["lifecycle"]);
+    expect(((await harness.behavior.callRpc("listLifecycle", {})) as LifecycleListResult).rows).toEqual([
+      expect.objectContaining({ threadId: "thr_slow", settledAt: expect.any(Number) }),
+    ]);
+  });
+
+  it("throttles deferred evaluations for three minutes but not explicit evaluations", async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const { bb, harness } = createFakePluginHost({
+        pluginId: "bb-sidebar",
+        sdk: {
+          projects: { list: async () => projectsWith([]) },
+          plugins: { getSettings: settleQuietThreads },
+        },
+      });
+      await plugin(bb);
+      disposers.push(() => harness.lifecycle.dispose());
+      await expect(harness.behavior.callRpc("evaluateAutoSettle", { deferred: true })).resolves.toEqual({
+        changedThreadIds: [],
+      });
+      const firstCount = harness.inspection.sdk.callsTo("projects.list").length;
+      expect(firstCount).toBeGreaterThan(0);
+      clock.mockReturnValue(now + 179_999);
+      await expect(harness.behavior.callRpc("evaluateAutoSettle", { deferred: true })).resolves.toEqual({
+        changedThreadIds: [],
+      });
+      expect(harness.inspection.sdk.callsTo("projects.list")).toHaveLength(firstCount);
+      await harness.behavior.callRpc("evaluateAutoSettle", {});
+      const explicitCount = harness.inspection.sdk.callsTo("projects.list").length;
+      expect(explicitCount).toBeGreaterThan(firstCount);
+      clock.mockReturnValue(now + 179_999 + 180_000);
+      await harness.behavior.callRpc("evaluateAutoSettle", { deferred: true });
+      expect(harness.inspection.sdk.callsTo("projects.list").length).toBeGreaterThan(explicitCount);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each(
     (["autoSettleInactive", "autoSettleOnMerge"] as const).flatMap((setting) =>
       (["settled", "parked", "snoozed"] as const).map((shelf) => ({ setting, shelf })),

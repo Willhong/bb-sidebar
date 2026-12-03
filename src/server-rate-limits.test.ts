@@ -43,7 +43,9 @@ async function setup() {
   let status: "error" | "idle" | "active" = "error";
   let events = [failure, started];
   let queue: ReturnType<typeof makeQueueEntry>[] = [];
-  harness.inspection.sdk.stub("threads.get", async () => makeThreadResponse({ id: "thr_1", status }));
+  harness.inspection.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) =>
+    makeThreadResponse({ id: threadId, status }),
+  );
   harness.inspection.sdk.stub("threads.events.list", async () => events);
   harness.inspection.sdk.stub("threads.queuedMessages.list", async () => queue);
   harness.inspection.sdk.stub("threads.send", async (args: Parameters<BbPluginApi["sdk"]["threads"]["send"]>[0]) => {
@@ -188,6 +190,130 @@ describe("provider limit detection", () => {
   });
 });
 
+describe("thread limit cache", () => {
+  it("reuses a read for 30 seconds and caches null recovery states", async () => {
+    const { call, harness, setStatus } = await setup();
+    const readLimits = () => call("getThreadLimits", { keys: ["thr_1"] });
+    const first = await readLimits();
+    expect(first).toMatchObject({ thr_1: { resetsAt } });
+    setStatus("active");
+    vi.setSystemTime(failedAt + 29_999);
+    expect(await readLimits()).toEqual(first);
+    expect(harness.inspection.sdk.callsTo("threads.get")).toHaveLength(1);
+    vi.setSystemTime(failedAt + 30_000);
+    expect(await readLimits()).toEqual({ thr_1: null });
+    expect(await readLimits()).toEqual({ thr_1: null });
+    expect(harness.inspection.sdk.callsTo("threads.get")).toHaveLength(2);
+  });
+
+  it("coalesces concurrent reads of the same thread", async () => {
+    const { call, harness } = await setup();
+    const [first, second] = await Promise.all([
+      call("getThreadLimits", { keys: ["thr_1"] }),
+      call("getThreadLimits", { keys: ["thr_1"] }),
+    ]);
+    expect(first).toMatchObject({ thr_1: { resetsAt } });
+    expect(second).toEqual(first);
+    expect(harness.inspection.sdk.callsTo("threads.get")).toHaveLength(1);
+  });
+
+  it("evicts the oldest thread when the cache exceeds 500 entries", async () => {
+    const { call, harness, setStatus } = await setup();
+    setStatus("idle");
+    const keys = Array.from({ length: 501 }, (_, index) => `thr_${index}`);
+    await call("getThreadLimits", { keys });
+    expect(harness.inspection.sdk.callsTo("threads.get")).toHaveLength(501);
+    expect(await call("getThreadLimits", { keys: ["thr_0", "thr_500"] })).toEqual({ thr_0: null, thr_500: null });
+    expect(harness.inspection.sdk.callsTo("threads.get").slice(501)).toEqual([[{ threadId: "thr_0" }]]);
+  });
+
+  it.each(["message.queued", "message.dispatched", "message.cancelled"] as const)(
+    "invalidates only the affected thread on %s",
+    async (event) => {
+      const { call, harness, queue, setQueue } = await setup();
+      harness.inspection.sdk.stub("threads.queuedMessages.list", async ({ threadId }: { threadId: string }) =>
+        queue().filter((entry) => entry.threadId === threadId),
+      );
+      const readLimits = () => call("getThreadLimits", { keys: ["thr_1", "thr_other"] });
+      const entry = makeQueueEntry({
+        id: "continue_1",
+        threadId: "thr_1",
+        sendAt: resetsAt,
+        originPluginId: "bb-sidebar",
+        content: [{ type: "text", text: "Continue", mentions: [] }],
+        state: "scheduled",
+      });
+      const scheduled = { id: "continue_1" };
+      const isQueued = event === "message.queued";
+      setQueue(isQueued ? [] : [entry]);
+      expect(await readLimits()).toMatchObject({
+        thr_1: { scheduled: isQueued ? null : scheduled },
+        thr_other: { scheduled: null },
+      });
+      setQueue(isQueued ? [entry] : []);
+      await harness.behavior.emitThreadEvent(event, { entry });
+      expect(await readLimits()).toMatchObject({
+        thr_1: { scheduled: isQueued ? scheduled : null },
+        thr_other: { scheduled: null },
+      });
+      expect(harness.inspection.sdk.callsTo("threads.get")).toHaveLength(3);
+    },
+  );
+
+  it("does not let a read started before invalidation overwrite a newer result", async () => {
+    const { call, harness } = await setup();
+    const active = makeThreadResponse({ id: "thr_1", status: "active" });
+    let finishOldRead!: (thread: ReturnType<typeof makeThreadResponse>) => void;
+    const oldRead = new Promise<ReturnType<typeof makeThreadResponse>>((resolve) => {
+      finishOldRead = resolve;
+    });
+    harness.inspection.sdk.stub(
+      "threads.get",
+      vi.fn(async () => active).mockImplementationOnce(() => oldRead),
+    );
+    const readLimits = () => call("getThreadLimits", { keys: ["thr_1"] });
+    const first = readLimits();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.inspection.sdk.callsTo("threads.get")).toHaveLength(1);
+
+    await harness.behavior.emitThreadEvent("thread.active", { thread: active });
+    expect(await readLimits()).toEqual({ thr_1: null });
+    finishOldRead(makeThreadResponse({ id: "thr_1", status: "error" }));
+    expect(await first).toMatchObject({ thr_1: { resetsAt } });
+    expect(await readLimits()).toEqual({ thr_1: null });
+    expect(harness.inspection.sdk.callsTo("threads.get")).toHaveLength(2);
+  });
+
+  it("shares the host timezone lookup across concurrent and later thread reads for 30 minutes", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(failedAt);
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "bb-sidebar",
+      experimental_callHostRpc: async () => ({ timeZone: "America/Chicago" }),
+      sdk: {
+        threads: {
+          get: async ({ threadId }) =>
+            makeThreadResponse({ id: threadId, status: "error", environmentId: "env_remote" }),
+          events: { list: async () => [codexFailure, started] },
+          queuedMessages: { list: async () => [] },
+        },
+        environments: { get: async () => ({ id: "env_remote", hostId: "host_remote" }) as Environment },
+      },
+    });
+    disposers.push(() => harness.lifecycle.dispose());
+    await plugin(bb);
+    const readLimits = (keys: string[]) => harness.behavior.callRpc("getThreadLimits", { keys });
+    const limit = { resetsAt: Date.parse("2026-10-27T06:40:00Z"), timeZone: "America/Chicago" };
+    expect(await readLimits(["thr_1", "thr_2"])).toMatchObject({ thr_1: limit, thr_2: limit });
+    vi.setSystemTime(failedAt + 30 * 60_000 - 1);
+    expect(await readLimits(["thr_3"])).toMatchObject({ thr_3: limit });
+    expect(harness.inspection.experimental_hostRpcCalls).toHaveLength(1);
+    vi.setSystemTime(failedAt + 30 * 60_000);
+    expect(await readLimits(["thr_1"])).toMatchObject({ thr_1: limit });
+    expect(harness.inspection.experimental_hostRpcCalls).toHaveLength(2);
+  });
+});
+
 describe("scheduled Continue RPC", () => {
   it.each([
     ["Asia/Tokyo", "2026-10-26T16:40:00Z", false],
@@ -245,16 +371,21 @@ describe("scheduled Continue RPC", () => {
     },
   );
   it("discovers existing read failures and clears the warning once work resumes", async () => {
-    const { call, setStatus } = await setup();
-    expect(await call("getThreadLimits", { keys: ["thr_1"] })).toEqual({
-      thr_1: { message, resetsAt, timeZone: "America/Chicago", scheduled: null, retry: null },
-    });
+    const { call, harness, setStatus } = await setup();
+    const keys = ["thr_1", "thr_other"];
+    const limit = { message, resetsAt, timeZone: "America/Chicago", scheduled: null, retry: null };
+    expect(await call("getThreadLimits", { keys })).toEqual({ thr_1: limit, thr_other: limit });
     setStatus("active");
-    expect(await call("getThreadLimits", { keys: ["thr_1"] })).toEqual({ thr_1: null });
+    await harness.behavior.emitThreadEvent("thread.active", {
+      thread: makeThreadResponse({ id: "thr_1", status: "active" }),
+    });
+    expect(await call("getThreadLimits", { keys })).toEqual({ thr_1: null, thr_other: limit });
+    expect(harness.inspection.sdk.callsTo("threads.get")).toHaveLength(3);
   });
 
   it("queues exactly one Continue after reset across simultaneous clicks and can cancel it", async () => {
     const { call, harness } = await setup();
+    expect(await call("getThreadLimits", { keys: ["thr_1"] })).toMatchObject({ thr_1: { scheduled: null } });
     const [first, second] = (await Promise.all([
       call("scheduleLimitContinue", { threadId: "thr_1" }),
       call("scheduleLimitContinue", { threadId: "thr_1" }),
@@ -394,6 +525,7 @@ describe("scheduled Continue RPC", () => {
 
   it("does not schedule stale failures or delete another sender's queued message", async () => {
     const { call, setStatus, setQueue, harness } = await setup();
+    expect(await call("getThreadLimits", { keys: ["thr_1"] })).toMatchObject({ thr_1: { resetsAt } });
     setStatus("idle");
     await expect(call("scheduleLimitContinue", { threadId: "thr_1" })).rejects.toThrow(/no longer/);
     setQueue([

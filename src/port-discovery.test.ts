@@ -44,7 +44,8 @@ describe("sidebar port discovery", () => {
         },
       },
     });
-    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
     try {
       const scanned = createPortDiscovery(bb);
       const discover = Object.assign(() => scanned({ environmentIds: ["env_a", "env_b"] }), scanned);
@@ -70,24 +71,31 @@ describe("sidebar port discovery", () => {
       expect(scan).toHaveBeenCalledTimes(4);
       scan.mockClear();
       offline = true;
-      clock.mockReturnValue(131_000);
+      vi.setSystemTime(131_000);
+      expect(await discover()).toEqual(first);
+      await vi.advanceTimersByTimeAsync(0);
       expect(await discover()).toEqual({ groups: [] });
       expect(scan).toHaveBeenCalledTimes(2);
-      clock.mockReturnValue(162_000);
+      vi.setSystemTime(162_000);
       await discover();
+      await vi.advanceTimersByTimeAsync(0);
       expect(scan).toHaveBeenCalledTimes(4);
-      clock.mockReturnValue(193_000);
+      vi.setSystemTime(193_000);
       await discover();
+      await vi.advanceTimersByTimeAsync(0);
       expect(scan).toHaveBeenCalledTimes(4); // Second failure backs off for a minute.
       offline = false;
-      clock.mockReturnValue(224_000);
+      vi.setSystemTime(224_000);
+      await discover();
+      await vi.advanceTimersByTimeAsync(0);
       expect((await discover()).groups).toHaveLength(2);
       expect(scan).toHaveBeenCalledTimes(6);
-      clock.mockReturnValue(255_000);
+      vi.setSystemTime(255_000);
       await discover();
+      await vi.advanceTimersByTimeAsync(0);
       expect(scan).toHaveBeenCalledTimes(8); // Recovery resets backoff.
     } finally {
-      clock.mockRestore();
+      vi.useRealTimers();
       await harness.lifecycle.dispose();
     }
   });
@@ -118,26 +126,30 @@ describe("sidebar port discovery", () => {
       experimental_callHostRpc: scan,
       sdk: { environments: { list: environments } },
     });
-    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
     try {
       const scanned = createPortDiscovery(bb);
       const discover = () => scanned({ environmentIds: Array.from({ length: 20 }, (_, i) => `env_${i}`) });
-      await discover();
+      const first = discover();
+      await vi.advanceTimersByTimeAsync(10);
+      await first;
       expect(maxHosts).toBe(4);
-      clock.mockReturnValue(10_000);
+      vi.setSystemTime(10_000);
       await discover();
       expect(environments).toHaveBeenCalledTimes(1);
       expect(scan).toHaveBeenCalledTimes(20);
       moved = true;
-      clock.mockReturnValue(31_000);
+      vi.setSystemTime(31_000);
       await discover();
+      await vi.advanceTimersByTimeAsync(10);
       expect(environments).toHaveBeenCalledTimes(2);
       expect(scan).toHaveBeenCalledTimes(40);
       expect(harness.inspection.experimental_hostRpcCalls.at(-1)?.input).toEqual({
         roots: [{ environmentId: "env_19", path: "/moved" }],
       });
     } finally {
-      clock.mockRestore();
+      vi.useRealTimers();
       await harness.lifecycle.dispose();
     }
   });
@@ -224,7 +236,8 @@ describe("sidebar port discovery", () => {
         },
       },
     });
-    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
     const roots = () =>
       harness.inspection.experimental_hostRpcCalls.map((call) =>
         (call.input as { roots: { environmentId: string }[] }).roots.map((root) => root.environmentId),
@@ -238,14 +251,15 @@ describe("sidebar port discovery", () => {
       ]);
       await Promise.all([discover({ environmentIds: ["env_c"] }), discover({ environmentIds: ["env_c", "env_a"] })]);
       expect(roots()).toEqual([["env_a", "env_b"], ["env_c"]]);
-      clock.mockReturnValue(30_000);
+      vi.setSystemTime(30_000);
       await discover({ environmentIds: ["env_a"] });
+      await vi.advanceTimersByTimeAsync(0);
       expect(roots().at(-1)).toEqual(["env_a"]);
       discover.invalidate();
       await discover({ environmentIds: ["env_a"] });
       expect(roots()).toHaveLength(4);
     } finally {
-      clock.mockRestore();
+      vi.useRealTimers();
       await harness.lifecycle.dispose();
     }
   });
@@ -279,6 +293,96 @@ describe("sidebar port discovery", () => {
       await second;
     } finally {
       await harness.lifecycle.dispose();
+    }
+  });
+
+  it("serves stale ports immediately and shares a background refresh", async () => {
+    vi.useFakeTimers();
+    const result = (port: number) => ({ ports: [{ environmentId: "env_a", port }] });
+    const scan = vi
+      .fn()
+      .mockResolvedValueOnce(result(3000))
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return result(4000);
+      })
+      .mockResolvedValueOnce({ ports: [{ environmentId: "env_b", port: 5000 }] });
+    const { bb, harness } = createFakePluginHost({
+      experimental_callHostRpc: scan,
+      sdk: {
+        environments: {
+          list: async () =>
+            ["env_a", "env_b"].map(
+              (id) => ({ id, status: "ready", path: `/workspace/${id}`, hostId: id }) as Environment,
+            ),
+        },
+      },
+    });
+    try {
+      const discover = createPortDiscovery(bb);
+      const read = () => discover({ environmentIds: ["env_a"] });
+      const original = await read();
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      const mixed = vi.fn();
+      const stale = vi.fn();
+      const reads = [discover({ environmentIds: ["env_a", "env_b"] }).then(mixed), read().then(stale)];
+      await vi.advanceTimersByTimeAsync(0);
+      const mixedResponse = mixed.mock.calls[0]?.[0];
+      const staleResponse = stale.mock.calls[0]?.[0];
+      await vi.advanceTimersByTimeAsync(100);
+      await Promise.all(reads);
+
+      expect(staleResponse).toEqual(original);
+      expect(mixedResponse).toEqual({
+        groups: [...original.groups, { environmentId: "env_b", ports: [{ port: 5000 }] }],
+      });
+      expect(await read()).toEqual({ groups: [{ environmentId: "env_a", ports: [{ port: 4000 }] }] });
+      expect(scan).toHaveBeenCalledTimes(3);
+    } finally {
+      await harness.lifecycle.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns available ports after 400ms and caches a slower host's result for the next read", async () => {
+    vi.useFakeTimers();
+    const scan = vi.fn(async ({ hostId }: { hostId: string }) => {
+      if (hostId === "remote") await new Promise((resolve) => setTimeout(resolve, 1_000));
+      return { ports: [{ environmentId: hostId, port: 3000 }] };
+    });
+    const { bb, harness } = createFakePluginHost({
+      experimental_callHostRpc: scan,
+      sdk: {
+        environments: {
+          list: async () =>
+            ["local", "remote"].map(
+              (id) => ({ id, status: "ready", path: `/workspace/${id}`, hostId: id }) as Environment,
+            ),
+        },
+      },
+    });
+    try {
+      const discover = createPortDiscovery(bb);
+      const read = () => discover({ environmentIds: ["local", "remote"] });
+      const received = vi.fn();
+      const first = read().then(received);
+      await vi.advanceTimersByTimeAsync(399);
+      expect(received).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      const responseAtBudget = received.mock.calls[0]?.[0];
+      await vi.advanceTimersByTimeAsync(600);
+      await first;
+
+      const local = { environmentId: "local", ports: [{ port: 3000 }] };
+      expect(responseAtBudget).toEqual({ groups: [local] });
+      expect(await read()).toEqual({
+        groups: [local, { environmentId: "remote", ports: [{ port: 3000 }] }],
+      });
+      expect(scan).toHaveBeenCalledTimes(2);
+    } finally {
+      await harness.lifecycle.dispose();
+      vi.useRealTimers();
     }
   });
 

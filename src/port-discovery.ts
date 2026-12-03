@@ -3,6 +3,9 @@ import { portScanContract, type PortRoot } from "./port-scan-contract";
 import type { OpenPort, PortSnapshot } from "./contract";
 
 const CACHE_MS = 30_000;
+const STALE_CACHE_MS = 5 * 60_000;
+const HOST_SCAN_TIMEOUT_MS = 4_000;
+const COLD_WAIT_BUDGET_MS = 400;
 // A host whose backoff ran out this long ago starts over at its first step.
 const FAILURE_MEMORY_MS = 300_000;
 
@@ -21,8 +24,8 @@ const isNestedUnder = (path: string, root: string) => path.startsWith(`${root.re
 /**
  * Open ports for the workspaces the app names. The app knows which threads
  * are live; bb has no notion of a settled thread, so the server no longer
- * lists threads to find workspaces. Results are cached per workspace for 30s,
- * and a workspace already being scanned is shared with later callers.
+ * lists threads to find workspaces. Results are fresh for 30s and can be
+ * served for up to 5 minutes while a shared scan refreshes them.
  *
  * `ownerThreadId` is passed through as the host reported it. The app marks a
  * thread only when the owner is that thread and the port is in that thread's
@@ -33,12 +36,12 @@ export function createPortDiscovery(bb: BbPluginApi) {
   const controller = new AbortController();
   bb.onDispose(() => controller.abort());
   const cache = new Map<string, { ports: OpenPort[]; at: number }>();
-  const pending = new Map<string, Promise<ReadonlyMap<string, OpenPort[]>>>();
+  const pending = new Map<string, Promise<OpenPort[]>>();
   let generation = 0;
   const failures = new Map<string, { attempts: number; retryAt: number }>();
 
-  async function scan(environmentIds: readonly string[]): Promise<ReadonlyMap<string, OpenPort[]>> {
-    const found = new Map(environmentIds.map((id) => [id, [] as OpenPort[]]));
+  async function scan(environmentIds: readonly string[], report: (id: string, ports: OpenPort[]) => void) {
+    const requested = new Set(environmentIds);
     // One bulk status read instead of one get per environment: thread rows keep a stale path during teardown.
     const ready = new Map<string, { path: string; hostId: string }>();
     for (let offset = 0; ; offset += 500) {
@@ -50,7 +53,10 @@ export function createPortDiscovery(bb: BbPluginApi) {
     const byHost = new Map<string, PortRoot[]>();
     for (const environmentId of environmentIds) {
       const env = ready.get(environmentId);
-      if (!env) continue;
+      if (!env) {
+        report(environmentId, []);
+        continue;
+      }
       byHost.set(env.hostId, [...(byHost.get(env.hostId) ?? []), { environmentId, path: env.path }]);
     }
     // A listener belongs to the deepest workspace that contains it. A ready
@@ -59,65 +65,109 @@ export function createPortDiscovery(bb: BbPluginApi) {
     // nesting is judged on bb's paths; the host compares resolved paths.
     for (const [environmentId, env] of ready) {
       const roots = byHost.get(env.hostId);
-      if (found.has(environmentId) || !roots?.some((root) => isNestedUnder(env.path, root.path))) continue;
+      if (requested.has(environmentId) || !roots?.some((root) => isNestedUnder(env.path, root.path))) continue;
       roots.push({ environmentId, path: env.path });
     }
     const now = Date.now();
     for (const [hostId, failure] of failures) if (failure.retryAt + FAILURE_MEMORY_MS < now) failures.delete(hostId);
     await forEachConcurrent([...byHost], 4, async ([hostId, roots]) => {
       controller.signal.throwIfAborted();
-      if (Date.now() < (failures.get(hostId)?.retryAt ?? 0)) return;
-      try {
-        const result = await host.call(
-          "scan",
-          { roots },
-          {
-            hostId,
-            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
-          },
-        );
-        failures.delete(hostId);
-        for (const { environmentId: owner, ...port } of result.ports) found.get(owner)?.push(port);
-      } catch (error) {
-        controller.signal.throwIfAborted();
-        const attempts = Math.min((failures.get(hostId)?.attempts ?? 0) + 1, 5);
-        failures.set(hostId, { attempts, retryAt: Date.now() + Math.min(30_000 * 2 ** (attempts - 1), 300_000) });
-        bb.log.debug(`Port scan failed on ${hostId}: ${String(error)}`);
+      const found = new Map<string, OpenPort[]>();
+      for (const { environmentId } of roots) {
+        if (requested.has(environmentId)) found.set(environmentId, []);
       }
+      if (Date.now() >= (failures.get(hostId)?.retryAt ?? 0)) {
+        try {
+          const result = await host.call(
+            "scan",
+            { roots },
+            {
+              hostId,
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(HOST_SCAN_TIMEOUT_MS)]),
+            },
+          );
+          failures.delete(hostId);
+          for (const { environmentId: owner, ...port } of result.ports) found.get(owner)?.push(port);
+        } catch (error) {
+          controller.signal.throwIfAborted();
+          const attempts = Math.min((failures.get(hostId)?.attempts ?? 0) + 1, 5);
+          failures.set(hostId, { attempts, retryAt: Date.now() + Math.min(30_000 * 2 ** (attempts - 1), 300_000) });
+          bb.log.debug(`Port scan failed on ${hostId}: ${String(error)}`);
+        }
+      }
+      for (const [id, ports] of found) report(id, ports);
     });
-    return found;
   }
 
   const discover = async ({ environmentIds }: { environmentIds: readonly string[] }): Promise<PortSnapshot> => {
     controller.signal.throwIfAborted();
     const now = Date.now();
-    for (const [id, entry] of cache) if (now - entry.at >= CACHE_MS) cache.delete(id);
+    for (const [id, entry] of cache) if (now - entry.at >= STALE_CACHE_MS) cache.delete(id);
     const wanted = [...new Set(environmentIds)];
-    const missing = wanted.filter((id) => !cache.has(id) && !pending.has(id));
-    if (missing.length) {
+    const needsScan = wanted.filter((id) => {
+      const entry = cache.get(id);
+      return !pending.has(id) && (!entry || now - entry.at >= CACHE_MS);
+    });
+    if (needsScan.length) {
       const scanGeneration = generation;
-      const run = scan(missing)
-        .then((found) => {
-          // A scan that started before an invalidation answers its callers but is not reused.
-          if (scanGeneration === generation) {
-            const at = Date.now();
-            for (const [id, ports] of found) cache.set(id, { ports, at });
-          }
-          return found;
-        })
-        .finally(() => {
-          for (const id of missing) if (pending.get(id) === run) pending.delete(id);
-        });
-      for (const id of missing) pending.set(id, run);
+      const runs = new Map(
+        needsScan.map((id) => {
+          let resolve!: (ports: OpenPort[]) => void;
+          let reject!: (error: unknown) => void;
+          const done = new Promise<OpenPort[]>((accept, fail) => {
+            resolve = accept;
+            reject = fail;
+          });
+          // Observe stale background failures while letting cold callers receive the same error.
+          void done.catch(() => undefined);
+          pending.set(id, done);
+          return [id, { done, resolve, reject }] as const;
+        }),
+      );
+      void scan(needsScan, (id, ports) => {
+        const run = runs.get(id)!;
+        if (pending.get(id) !== run.done) return;
+        // Publish each host's results as it finishes so slow hosts cannot hide fast ones.
+        if (scanGeneration === generation) cache.set(id, { ports, at: Date.now() });
+        pending.delete(id);
+        run.resolve(ports);
+      }).catch((error: unknown) => {
+        for (const [id, run] of runs) {
+          if (pending.get(id) !== run.done) continue;
+          pending.delete(id);
+          run.reject(error);
+        }
+      });
     }
-    // Awaited together, so a joined scan that fails cannot leave this call's own scan unobserved.
-    const found = await Promise.all(
-      wanted.map(async (id) => cache.get(id)?.ports ?? (await pending.get(id)!).get(id) ?? []),
-    );
+    const found = new Map<string, OpenPort[]>();
+    const cold: Promise<void>[] = [];
+    for (const id of wanted) {
+      const entry = cache.get(id);
+      if (entry) found.set(id, entry.ports);
+      else {
+        cold.push(
+          pending.get(id)!.then((ports) => {
+            found.set(id, ports);
+          }),
+        );
+      }
+    }
+    if (cold.length) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const budget = new Promise<void>((resolve) => {
+        timeout = setTimeout(resolve, COLD_WAIT_BUDGET_MS);
+      });
+      try {
+        await Promise.race([Promise.all(cold), budget]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
     return {
-      groups: wanted.flatMap((environmentId, index) =>
-        found[index]!.length ? [{ environmentId, ports: found[index]! }] : [],
-      ),
+      groups: wanted.flatMap((environmentId) => {
+        const ports = found.get(environmentId);
+        return ports?.length ? [{ environmentId, ports }] : [];
+      }),
     };
   };
   return Object.assign(discover, {

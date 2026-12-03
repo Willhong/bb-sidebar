@@ -8,12 +8,20 @@ import type { createServerLifecycle } from "./server-lifecycle";
 
 type QueueState = Awaited<ReturnType<ServerContext["bb"]["sdk"]["threads"]["queuedMessages"]["list"]>>[number]["state"];
 const failedState = (state: QueueState) => state === "failed_exhausted" || state === "failed_retrying";
+const LIMIT_CACHE_TTL_MS = 30_000;
+const MAX_LIMIT_CACHE_ENTRIES = 500;
+const HOST_TIMEZONE_CACHE_MS = 30 * 60_000;
 
 export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnType<typeof createServerLifecycle>) {
   const host = bb.hosts.experimental_client({ contract: portScanContract });
   const controller = new AbortController();
   bb.onDispose(() => controller.abort());
   const locks = new Map<string, Promise<unknown>>();
+  const limitCache = new Map<string, { value: ThreadRecoveryState | null; at: number; generation: number }>();
+  const pendingReads = new Map<string, Promise<ThreadRecoveryState | null>>();
+  const threadGenerations = new Map<string, number>();
+  const hostTimeZones = new Map<string, { timeZone: string | null; at: number }>();
+  const pendingTimeZones = new Map<string, Promise<string | null>>();
   const changed = () => bb.realtime.publish(RATE_LIMITS_CHANNEL, {});
   // Thread events arrive in bursts and every open sidebar refetches on each ping, so publish the first event at
   // once and fold the rest of each one-second window into a single trailing ping.
@@ -41,16 +49,73 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
   };
   bb.onDispose(() => clearTimeout(burst));
   for (const event of ["thread.failed", "thread.active", "thread.idle", "thread.deleted"] as const) {
-    bb.events.on(event, threadChanged);
+    bb.events.on(event, ({ thread }) => {
+      invalidateThread(thread.id);
+      threadChanged();
+    });
   }
   // bb queues its retry of a failed turn (provider-retry does it for a provider limit) a moment after
   // `thread.failed`, so its own queue events refresh the warning.
   for (const event of ["message.queued", "message.dispatched", "message.cancelled"] as const) {
     bb.events.on(event, ({ entry }) => {
+      if (entry.threadId) invalidateThread(entry.threadId);
       if (entry.payload.kind === "retry") threadChanged();
     });
   }
   bb.events.on("thread.failed", ({ thread }) => keepWaitingOnContinue(thread.id));
+
+  function invalidateThread(threadId: string) {
+    threadGenerations.set(threadId, (threadGenerations.get(threadId) ?? 0) + 1);
+    limitCache.delete(threadId);
+    if (!pendingReads.delete(threadId)) threadGenerations.delete(threadId);
+  }
+
+  function readCached(threadId: string): Promise<ThreadRecoveryState | null> {
+    const cached = limitCache.get(threadId);
+    if (cached && Date.now() - cached.at < LIMIT_CACHE_TTL_MS) return Promise.resolve(cached.value);
+    const existing = pendingReads.get(threadId);
+    if (existing) return existing;
+
+    limitCache.delete(threadId);
+    const generation = threadGenerations.get(threadId) ?? 0;
+    const pending = read(threadId)
+      .then((value) => {
+        // An invalidated read must never write over a newer read, even if its generation was reclaimed.
+        if (pendingReads.get(threadId) !== pending || (threadGenerations.get(threadId) ?? 0) !== generation) {
+          return value;
+        }
+        limitCache.set(threadId, { value, at: Date.now(), generation });
+        if (limitCache.size > MAX_LIMIT_CACHE_ENTRIES) {
+          const oldest = limitCache.keys().next().value!;
+          limitCache.delete(oldest);
+          threadGenerations.delete(oldest);
+        }
+        return value;
+      })
+      .finally(() => {
+        if (pendingReads.get(threadId) === pending) pendingReads.delete(threadId);
+        if (!pendingReads.has(threadId) && !limitCache.has(threadId)) threadGenerations.delete(threadId);
+      });
+    pendingReads.set(threadId, pending);
+    return pending;
+  }
+
+  function readHostTimeZone(hostId: string): Promise<string | null> {
+    const cached = hostTimeZones.get(hostId);
+    if (cached && Date.now() - cached.at < HOST_TIMEZONE_CACHE_MS) return Promise.resolve(cached.timeZone);
+    const existing = pendingTimeZones.get(hostId);
+    if (existing) return existing;
+
+    const pending = host
+      .call("timeZone", {}, { hostId, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) })
+      .then(({ timeZone }) => {
+        hostTimeZones.set(hostId, { timeZone, at: Date.now() });
+        return timeZone;
+      })
+      .finally(() => pendingTimeZones.delete(hostId));
+    pendingTimeZones.set(hostId, pending);
+    return pending;
+  }
 
   async function queued(threadId: string) {
     const queue = await bb.sdk.threads.queuedMessages.list({ threadId });
@@ -87,14 +152,7 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
       if (limit?.resetsAt === null && /try again at/i.test(limit.message) && thread.environmentId) {
         try {
           const environment = await bb.sdk.environments.get({ environmentId: thread.environmentId });
-          const { timeZone } = await host.call(
-            "timeZone",
-            {},
-            {
-              hostId: environment.hostId,
-              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-            },
-          );
+          const timeZone = await readHostTimeZone(environment.hostId);
           limit = rateLimitDetails(events, timeZone);
         } catch {
           // Without the provider machine's timezone, keep the manual time picker.
@@ -137,6 +195,7 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
           const row = lifecycle.readOne(threadId);
           if (row?.snoozedUntil !== entry.sendAt) return;
           lifecycle.write({ ...row, snoozedAt: Date.now() });
+          invalidateThread(threadId);
         });
       });
     } catch {
@@ -171,6 +230,7 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
         snoozedUntil: sendAt,
         snoozedAt: Date.now(),
       });
+      invalidateThread(threadId);
     });
   }
 
@@ -178,7 +238,7 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
     async getThreadLimits({ keys }: { keys: string[] }) {
       const result: Record<string, ThreadRecoveryState | null> = {};
       await runThreadTasks([...new Set(keys)], async (threadId) => {
-        result[threadId] = await read(threadId);
+        result[threadId] = await readCached(threadId);
       });
       return result;
     },
@@ -208,6 +268,7 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
           sendAt: at,
           originPluginId: bb.pluginId,
         });
+        invalidateThread(threadId);
         if (result.delivery !== "queued") throw new Error("BB did not queue the scheduled message");
         try {
           await snoozeScheduled(threadId, at);
@@ -224,12 +285,14 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
         if (retry?.id === queuedMessageId) {
           if (retry.state === "claimed") throw new Error("bb's retry is already being sent");
           await bb.sdk.threads.queuedMessages.delete({ threadId, queuedMessageId });
+          invalidateThread(threadId);
           changed();
           return { ok: true as const };
         }
         if (!entry || entry.id !== queuedMessageId) throw new Error("This scheduled Continue is no longer queued");
         if (entry.state === "claimed") throw new Error("The scheduled Continue is already being sent");
         await bb.sdk.threads.queuedMessages.delete({ threadId, queuedMessageId });
+        invalidateThread(threadId);
         await lifecycle.withPinParentChange(threadId, async () => {
           if (lifecycle.readOne(threadId)?.snoozedUntil === entry.sendAt) lifecycle.clear(threadId);
         });

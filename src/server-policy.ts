@@ -20,6 +20,8 @@ import { GITHUB_PR_STATUS_PLUGIN_ID, MAX_PULL_REQUEST_KEYS } from "./github-pr-s
 // Reads wait for overdue PR data, so a batch can take a while; the next
 // five-minute pass retries.
 const PULL_REQUEST_LOOKUP_TIMEOUT_MS = 60_000;
+const CLIENT_POLICY_COOLDOWN_MS = 3 * 60_000;
+const CLIENT_POLICY_WAIT_MS = 250;
 
 // Rows are parsed one at a time so one malformed row leaves the others usable.
 const pullRequestRowSchema = z.discriminatedUnion("outcome", [
@@ -345,9 +347,32 @@ export function createServerPolicy(
     if (policyEvaluation !== null) policyEvaluationQueued = true;
   };
 
-  const evaluatePoliciesForClient = () =>
-    policyEvaluation ??
-    (lastCompletedPolicyAt && Date.now() - lastCompletedPolicyAt < 60_000 ? Promise.resolve([]) : evaluatePolicies());
+  const evaluatePoliciesForClient = (): Promise<string[]> => {
+    if (
+      policyEvaluation === null &&
+      lastCompletedPolicyAt &&
+      Date.now() - lastCompletedPolicyAt < CLIENT_POLICY_COOLDOWN_MS
+    ) {
+      return Promise.resolve([]);
+    }
+    const run = policyEvaluation ?? evaluatePolicies();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve([]), CLIENT_POLICY_WAIT_MS);
+      void run.then(
+        (changedThreadIds) => {
+          clearTimeout(timer);
+          resolve(changedThreadIds);
+        },
+        (error) => {
+          clearTimeout(timer);
+          ctx.bb.log.error(
+            `Client automatic settle evaluation failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          reject(error);
+        },
+      );
+    });
+  };
 
   return { evaluatePolicies, evaluatePoliciesForClient, settingsChanged };
 }
