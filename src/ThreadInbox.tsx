@@ -53,6 +53,7 @@ import { useShelveActions } from "./useShelveActions";
 import { usePersistedPreference } from "./lib/use-persisted-preference";
 import { childExpansionCodec, shelfExpansionCodec } from "./lib/inbox-preference-codecs";
 const SETTLED_INITIAL_LIMIT = 10;
+const LIFECYCLE_LOADING_THRESHOLD = 50;
 
 type ActiveShelfKind = "pinned" | "inbox";
 
@@ -92,6 +93,12 @@ function ThreadInboxContent({
   portScope: PortScanScope;
 }) {
   const { status, projects } = snapshot;
+  const waitingForLifecycle =
+    status === "ready" &&
+    !lifecycleRows.loaded &&
+    !lifecycleRows.failed &&
+    snapshot.threads.filter((thread) => !thread.isArchived && thread.parentThreadId === null).length >
+      LIFECYCLE_LOADING_THRESHOLD;
   const settingsRead = useSidebarSettingsRead();
   const sidebarSettings = settingsRead.settings;
   const threads = useThreadsWithSideChats(snapshot.threads, sidebarSettings);
@@ -472,6 +479,7 @@ function ThreadInboxContent({
         reorderAnnouncement={reorderAnnouncement}
         attachScrollFadeRef={attachScrollFadeRef}
         status={status}
+        waitingForLifecycle={waitingForLifecycle}
         expandedChildParentIds={expandedChildParentIds}
         dockShelvesEnabled={dockShelvesEnabled}
         attachShelvesMotionRef={attachShelvesMotionRef}
@@ -483,6 +491,8 @@ function ThreadInboxContent({
         environmentGrouping={projectGroups}
         reorderControls={reorderControls}
         sortedVisibleInbox={sortedVisibleInbox}
+        activeListThreadId={activeListThreadId}
+        draggingId={dragOrder?.shelf === "inbox" ? dragOrder.movingId : null}
         settledLimit={settledLimit}
       />
     </InboxProvider>

@@ -16,6 +16,7 @@ import { DRAG_LIFT_CLASS } from "./drag-preview";
 import { GroupAlertDots, groupAlertPhrase } from "./GroupAlertDots";
 import { environmentLabel } from "./environment-groups";
 import { useInboxEnvironment, useInboxActions, useInboxActivity } from "./InboxContext";
+import { ThreadCardWindow } from "./ThreadCardWindow";
 
 export const SETTLED_PAGE_SIZE = 25;
 
@@ -329,14 +330,25 @@ function EnvironmentGroup({
   );
 }
 
+function projectViewThreads(units: readonly ProjectViewUnit[]): PluginSidebarThread[] {
+  return units.flatMap((unit) => {
+    if (unit.kind === "thread") return [unit.thread];
+    return unit.children ? projectViewThreads(unit.children) : unit.threads;
+  });
+}
+
 /** Lone threads and whole projects, in one list so either can pass the other. */
 export function ProjectGroups({
   units,
+  activeListThreadId,
+  draggingId,
   reorderControls,
   renderThread,
   onToggleEnvironment,
 }: {
   units: readonly ProjectViewUnit[];
+  activeListThreadId: string | null;
+  draggingId: string | null;
   reorderControls: (unit: Extract<ProjectViewUnit, { kind: "group" }>, projectName: string) => ThreadReorderControls;
   renderThread: (thread: PluginSidebarThread, options?: InboxThreadOptions) => React.ReactNode;
   onToggleEnvironment: (key: string) => void;
@@ -344,53 +356,61 @@ export function ProjectGroups({
   const { projectNameById, projectIconRevision } = useInboxEnvironment();
   const { toggleProjectCollapse: onToggle } = useInboxActions();
   const attachListMotionRef = useListMotion<HTMLUListElement>();
+  const threads = useMemo(() => projectViewThreads(units), [units]);
   if (units.length === 0) return null;
   return (
-    <ul ref={attachListMotionRef} className="flex flex-col gap-px">
-      {units.map((unit) => {
-        if (unit.kind === "thread") return renderThread(unit.thread);
-        const projectName = projectNameById.get(unit.projectId) ?? "Project";
-        return (
-          <ActiveProjectGroup
-            key={unit.key}
-            unitKey={unit.key}
-            projectId={unit.projectId}
-            projectName={projectName}
-            projectIconUrl={projectIconUrl(unit.projectId, projectIconRevision)}
-            threadCount={unit.threadCount}
-            alerts={unit.alerts}
-            expanded={unit.expanded}
-            onToggle={() => onToggle(unit.projectId)}
-            reorder={reorderControls(unit, projectName)}
-          >
-            {unit.children
-              ? unit.children.map((child) =>
-                  child.kind === "thread" ? (
-                    renderThread(child.thread, { showProject: false })
-                  ) : (
-                    <EnvironmentGroup
-                      key={child.key}
-                      unit={child}
-                      onToggle={() => onToggleEnvironment(child.key)}
-                      reorder={reorderControls(child, environmentLabel(child.environment!))}
-                    >
-                      {child.threads.map((thread) =>
-                        renderThread(thread, {
-                          showProject: false,
-                          showEnvironment: false,
-                          showChildAttention: child.expanded,
-                        }),
-                      )}
-                    </EnvironmentGroup>
-                  ),
-                )
-              : unit.threads.map((thread) =>
-                  renderThread(thread, { showProject: false, showChildAttention: unit.expanded }),
-                )}
-          </ActiveProjectGroup>
-        );
-      })}
-    </ul>
+    <ThreadCardWindow threads={threads} activeListThreadId={activeListThreadId} draggingId={draggingId}>
+      {(includes) => (
+        <ul ref={attachListMotionRef} className="flex flex-col gap-px">
+          {units.map((unit) => {
+            // Group headers stay in the list even when all their cards are past the limit.
+            if (unit.kind === "thread") return includes(unit.thread) ? renderThread(unit.thread) : null;
+            const projectName = projectNameById.get(unit.projectId) ?? "Project";
+            return (
+              <ActiveProjectGroup
+                key={unit.key}
+                unitKey={unit.key}
+                projectId={unit.projectId}
+                projectName={projectName}
+                projectIconUrl={projectIconUrl(unit.projectId, projectIconRevision)}
+                threadCount={unit.threadCount}
+                alerts={unit.alerts}
+                expanded={unit.expanded}
+                onToggle={() => onToggle(unit.projectId)}
+                reorder={reorderControls(unit, projectName)}
+              >
+                {unit.children
+                  ? unit.children.map((child) =>
+                      child.kind === "thread" ? (
+                        includes(child.thread) ? (
+                          renderThread(child.thread, { showProject: false })
+                        ) : null
+                      ) : (
+                        <EnvironmentGroup
+                          key={child.key}
+                          unit={child}
+                          onToggle={() => onToggleEnvironment(child.key)}
+                          reorder={reorderControls(child, environmentLabel(child.environment!))}
+                        >
+                          {child.threads.filter(includes).map((thread) =>
+                            renderThread(thread, {
+                              showProject: false,
+                              showEnvironment: false,
+                              showChildAttention: child.expanded,
+                            }),
+                          )}
+                        </EnvironmentGroup>
+                      ),
+                    )
+                  : unit.threads
+                      .filter(includes)
+                      .map((thread) => renderThread(thread, { showProject: false, showChildAttention: unit.expanded }))}
+              </ActiveProjectGroup>
+            );
+          })}
+        </ul>
+      )}
+    </ThreadCardWindow>
   );
 }
 

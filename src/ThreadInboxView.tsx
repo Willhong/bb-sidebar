@@ -18,6 +18,7 @@ import type { createInboxThreadRenderer } from "./InboxThreadRenderer";
 import { useInboxActions } from "./InboxContext";
 import { SCROLL_FADE_CLASS } from "./useScrollFade";
 import type { useInboxProjectGroups } from "./useInboxProjectGroups";
+import { ThreadCardWindow } from "./ThreadCardWindow";
 
 export interface ShelfExpansionState {
   active: boolean;
@@ -40,6 +41,7 @@ interface ThreadInboxViewProps {
   reorderAnnouncement: string;
   attachScrollFadeRef: (node: HTMLDivElement | null) => void;
   status: ReturnType<typeof useSidebarThreads>["status"];
+  waitingForLifecycle: boolean;
   expandedChildParentIds: ReadonlySet<string>;
   dockShelvesEnabled: boolean;
   attachShelvesMotionRef: (node: HTMLDivElement | null) => void;
@@ -58,6 +60,8 @@ interface ThreadInboxViewProps {
   >;
   reorderControls: (key: string, shelf: "pinned" | "inbox", title: string) => ThreadReorderControls;
   sortedVisibleInbox: readonly PluginSidebarThread[];
+  activeListThreadId: string | null;
+  draggingId: string | null;
   settledLimit: number;
 }
 
@@ -67,6 +71,7 @@ export function ThreadInboxView({
   reorderAnnouncement,
   attachScrollFadeRef,
   status,
+  waitingForLifecycle,
   expandedChildParentIds,
   dockShelvesEnabled,
   attachShelvesMotionRef,
@@ -78,6 +83,8 @@ export function ThreadInboxView({
   environmentGrouping,
   reorderControls,
   sortedVisibleInbox,
+  activeListThreadId,
+  draggingId,
   settledLimit,
 }: ThreadInboxViewProps) {
   const { setExpandedShelves, setActiveSortMode, setSettledLimit } = useInboxActions();
@@ -96,7 +103,7 @@ export function ThreadInboxView({
         ref={attachScrollFadeRef}
         className={cn("min-h-0 flex-1 overflow-y-auto px-1.5 pb-2", SCROLL_FADE_CLASS)}
       >
-        {status === "loading" ? (
+        {status === "loading" || waitingForLifecycle ? (
           <ThreadListLoading />
         ) : status === "error" ? (
           <p role="status" className="px-2 py-6 text-center text-xs text-muted-foreground">
@@ -153,6 +160,8 @@ export function ThreadInboxView({
                     {activeSortMode === "project" ? (
                       <ProjectGroups
                         units={inboxProjectView}
+                        activeListThreadId={activeListThreadId}
+                        draggingId={draggingId}
                         onToggleEnvironment={environmentGrouping.toggleEnvironmentCollapse}
                         reorderControls={(unit, name) =>
                           reorderControls(unit.key, "inbox", `${name} ${unit.environment ? "environment" : "project"}`)
@@ -160,9 +169,17 @@ export function ThreadInboxView({
                         renderThread={(thread, options) => renderActiveThread(thread, "inbox", options)}
                       />
                     ) : inbox.visibleThreads.length > 0 ? (
-                      <Shelf label={null}>
-                        {sortedVisibleInbox.map((thread) => renderActiveThread(thread, "inbox"))}
-                      </Shelf>
+                      <ThreadCardWindow
+                        threads={sortedVisibleInbox}
+                        activeListThreadId={activeListThreadId}
+                        draggingId={draggingId}
+                      >
+                        {(includes) => (
+                          <Shelf label={null}>
+                            {sortedVisibleInbox.filter(includes).map((thread) => renderActiveThread(thread, "inbox"))}
+                          </Shelf>
+                        )}
+                      </ThreadCardWindow>
                     ) : null}
                   </CollapsibleShelf>
                 ) : null}
@@ -195,11 +212,21 @@ export function ThreadInboxView({
                       }))
                     }
                   >
-                    <Shelf label={null}>
-                      {inactive.visibleThreads.map((thread) =>
-                        renderActiveThread(thread, "inbox", { reorderable: false, renameShelf: "inactive" }),
+                    <ThreadCardWindow
+                      threads={inactive.visibleThreads}
+                      activeListThreadId={activeListThreadId}
+                      draggingId={draggingId}
+                    >
+                      {(includes) => (
+                        <Shelf label={null}>
+                          {inactive.visibleThreads
+                            .filter(includes)
+                            .map((thread) =>
+                              renderActiveThread(thread, "inbox", { reorderable: false, renameShelf: "inactive" }),
+                            )}
+                        </Shelf>
                       )}
-                    </Shelf>
+                    </ThreadCardWindow>
                   </CollapsibleShelf>
                 ) : null}
                 {working.threads.length > 0 ? (

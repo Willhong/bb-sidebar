@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { ThreadLifecycleRow } from "../lifecycle";
 import { DEFAULT_SIDEBAR_SETTINGS } from "../sidebar-settings-values";
 import { decodeInboxOrder } from "./inbox-order-codec";
-import { decodeLifecycleRows } from "./lifecycle-cache-codec";
+import { decodeLifecycleCache, decodeLifecycleRows, lifecycleRowsCodec } from "./lifecycle-cache-codec";
 import { decodeSettingsCache } from "./settings-cache-codec";
 
 const oldSettings = {
@@ -133,13 +134,51 @@ describe("lifecycle cache codec", () => {
     }
     expect(decodeLifecycleRows([{ ...row, settledOverride: "parked" }])).toBeNull();
   });
-  it("uses the last duplicate row and keeps the 500 most recent rows", () => {
+  it("uses the last duplicate row", () => {
     expect(decodeLifecycleRows([row, { ...row, parkedAt: 20 }])?.get("a")?.parkedAt).toBe(20);
-    const rows = Array.from({ length: 501 }, (_, i) => ({ ...row, threadId: String(i), parkedAt: i }));
-    const decoded = decodeLifecycleRows(rows)!;
-    expect(decoded.size).toBe(500);
-    expect(decoded.has("0")).toBe(false);
-    expect(decoded.has("500")).toBe(true);
+  });
+  it.each([499, 500, 501])("flags a %i-row legacy array when it may have reached the old cap", (length) => {
+    const rows = Array.from({ length }, (_, i) => ({ ...row, threadId: String(i) }));
+    const decoded = decodeLifecycleCache(rows)!;
+    expect(decoded.rows.size).toBe(length);
+    expect(decoded.truncated).toBe(length >= 500);
+  });
+  it("round trips compact tuples with omitted trailing nulls", () => {
+    const rows = new Map<string, ThreadLifecycleRow>([
+      ["a", row],
+      ["b", { ...row, threadId: "b", parkedAt: null, settledAt: 20, settledOverride: null }],
+      ["c", { ...row, threadId: "c", parkedAt: null, settledOverride: null, snoozedUntil: 40, snoozedAt: 30 }],
+      ["d", { ...row, threadId: "d", parkedAt: null, settledOverride: null }],
+    ]);
+    const encoded = lifecycleRowsCodec.encode({ rows, truncated: false });
+    expect(JSON.parse(encoded)).toEqual({
+      v: 2,
+      truncated: false,
+      rows: [["a", null, 10, null, null, "active"], ["b", 20], ["c", null, null, 40, 30], ["d"]],
+    });
+    expect(lifecycleRowsCodec.decode(encoded)).toEqual({ rows, truncated: false });
+    expect(decodeLifecycleRows(JSON.parse(encoded))).toEqual(rows);
+  });
+  it("keeps thousands of settled rows in a compact, complete cache", () => {
+    const settled = Array.from({ length: 3_730 }, (_, i) => ({
+      ...row,
+      threadId: `thr_${String(i).padStart(8, "0")}`,
+      parkedAt: null,
+      settledAt: 1_790_000_000_000 + i,
+      settledOverride: null,
+    }));
+    const rows = new Map(settled.map((entry) => [entry.threadId, entry]));
+    const encoded = lifecycleRowsCodec.encode({ rows, truncated: false });
+    expect(encoded.length).toBeLessThan(125_000);
+    expect(encoded.length).toBeLessThan(JSON.stringify(settled).length / 4);
+    expect(lifecycleRowsCodec.decode(encoded)).toEqual({ rows, truncated: false });
+  });
+  it("rejects malformed compact rows and version headers", () => {
+    for (const rows of [[[]], [["a", "20"]], [["a", null, null, null, null, "parked"]], [["a", 0, 0, 0, 0, null, 0]]]) {
+      expect(decodeLifecycleCache({ v: 2, truncated: false, rows })).toBeNull();
+    }
+    expect(decodeLifecycleCache({ v: 2, rows: [] })).toBeNull();
+    expect(decodeLifecycleCache({ v: 3, truncated: false, rows: [] })).toBeNull();
   });
 });
 

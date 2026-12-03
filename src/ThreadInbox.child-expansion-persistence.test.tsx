@@ -17,18 +17,17 @@ describe("ThreadInbox", () => {
     ]);
     localStorage.setItem(key, JSON.stringify(oldIds));
     const first = render(allThreads);
-    const expand = (id: string) => {
-      // Keep the accessible link check, scoped to its card instead of all 200 rows.
-      const card = screen.getByText(id).closest("li")!;
+    const expand = async (id: string) => {
+      const card = (await screen.findByText(id)).closest("li")!;
       expect(within(card).getByRole("link", { name: id })).toBeDefined();
       fireEvent.click(within(card).getByRole("button", { name: "1 child thread" }));
     };
-    expand("a-newest");
+    await expand("a-newest");
     await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toHaveLength(100));
     first.lifecycle.unmount();
 
     render(allThreads);
-    expand("b-next");
+    await expand("b-next");
     await waitFor(() =>
       expect(JSON.parse(localStorage.getItem(key)!)).toEqual([...oldIds.slice(2), "a-newest", "b-next"]),
     );

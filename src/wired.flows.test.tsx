@@ -3,6 +3,9 @@ import { expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createWired } from "./test-wired";
 import { loadInboxApp, thread, toastMocks, parkFromCard } from "./test-inbox";
+import { lifecycleRowsCodec } from "./lib/lifecycle-cache-codec";
+import { readStoredValue } from "./lib/storage-codec";
+import { STORAGE_KEYS } from "./lib/storage-keys";
 
 vi.mock("sonner", async () => (await import("./test-inbox")).sonnerMock());
 await loadInboxApp();
@@ -233,9 +236,8 @@ it("thread.deleted clears lifecycle and order and publishes both channels to the
   expect(lifecycle(wired)).toBeUndefined();
   expect(wired.db.prepare("SELECT thread_id FROM inbox_order ORDER BY sort_index").all()).toEqual([{ thread_id: "b" }]);
   await waitFor(() => expect(JSON.parse(localStorage.getItem("bb-sidebar:inbox-order-cache:v1")!)).toEqual(["b"]));
-  expect(
-    JSON.parse(localStorage.getItem("bb-sidebar:lifecycle-cache:v1")!).map((row: { threadId: string }) => row.threadId),
-  ).toEqual(["b"]);
+  const savedLifecycle = readStoredValue(STORAGE_KEYS.lifecycle.key, lifecycleRowsCodec);
+  expect([...savedLifecycle!.rows.keys()]).toEqual(["b"]);
   const remaining = screen.getByRole("region", { name: "Parked" });
   expect(within(remaining).getByText("Work b")).toBeDefined();
   expect(within(remaining).queryByText("Work a")).toBeNull();

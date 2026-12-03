@@ -10,10 +10,11 @@ import { lifecycleRowsCodec } from "./lib/lifecycle-cache-codec";
 export interface LifecycleRows {
   rows: ReadonlyMap<string, ThreadLifecycleRow>;
   /**
-   * Whether the rows came from the server or its cache. Until then every
-   * thread resolves as Active, so work that skips settled threads waits.
+   * Whether the rows came from the server or a complete saved copy. Work that
+   * skips settled threads waits until the lifecycle is known for every thread.
    */
   loaded: boolean;
+  failed: boolean;
   refreshAfterWrite(): Promise<void>;
 }
 
@@ -35,13 +36,14 @@ const UNLOADED_RETRY_MS = 30_000;
 export function useLifecycleRows(): LifecycleRows {
   const rpc = useRpc<typeof bbSidebarRpcContract>();
   const [saved] = useState(() => lifecycleCache.read(rpc));
-  const { data, refresh, refreshAfterWrite } = useSidebarRead("listLifecycle");
+  const { data, error, refresh, refreshAfterWrite } = useSidebarRead("listLifecycle");
   const fresh = useMemo(() => (data ? new Map(data.rows.map((row) => [row.threadId, row] as const)) : null), [data]);
   useEffect(() => {
-    if (fresh) lifecycleCache.write(rpc, fresh);
+    if (fresh) lifecycleCache.write(rpc, { rows: fresh, truncated: false });
   }, [fresh, rpc]);
-  const rows = fresh ?? saved ?? NO_ROWS;
-  const loaded = fresh !== null || saved !== null;
+  const rows = fresh ?? saved?.rows ?? NO_ROWS;
+  const loaded = fresh !== null || (saved !== null && !saved.truncated);
+  const failed = fresh === null && error !== null;
 
   // Let the initial sidebar render and its reads finish before checking policy.
   useEffect(() => {
@@ -70,5 +72,5 @@ export function useLifecycleRows(): LifecycleRows {
     return () => window.clearInterval(timer);
   }, [refresh, loaded]);
 
-  return useMemo(() => ({ rows, loaded, refreshAfterWrite }), [rows, loaded, refreshAfterWrite]);
+  return useMemo(() => ({ rows, loaded, failed, refreshAfterWrite }), [rows, loaded, failed, refreshAfterWrite]);
 }

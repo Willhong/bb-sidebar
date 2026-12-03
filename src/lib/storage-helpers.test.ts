@@ -212,7 +212,7 @@ describe("cached RPC state", () => {
     const cache = createCachedRpcState(STORAGE_KEYS.lifecycle.key, lifecycleRowsCodec);
     const client = {};
     const rows = new Map(
-      Array.from({ length: 501 }, (_, i) => [
+      Array.from({ length: 10_001 }, (_, i) => [
         String(i),
         {
           threadId: String(i),
@@ -223,10 +223,15 @@ describe("cached RPC state", () => {
         },
       ]),
     );
-    expect(cache.write(client, rows)).toBe(rows);
-    expect(cache.read(client)).toBe(rows);
-    expect(cache.read({})?.size).toBe(500);
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.lifecycle.key)!)).toHaveLength(500);
+    const complete = { rows, truncated: false };
+    expect(cache.write(client, complete)).toBe(complete);
+    expect(cache.read(client)).toBe(complete);
+    const saved = cache.read({})!;
+    expect(saved.truncated).toBe(true);
+    expect(saved.rows.size).toBe(10_000);
+    expect(saved.rows.has("0")).toBe(false);
+    expect(saved.rows.has("10000")).toBe(true);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.lifecycle.key)!)).toMatchObject({ v: 2, truncated: true });
   });
 
   it("keeps successful RPC values in memory when storage is blocked", () => {
