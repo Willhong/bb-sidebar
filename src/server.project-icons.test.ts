@@ -1,6 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PROJECT_ICON_CANDIDATES } from "./project-icons";
+import { PROJECT_ICONS_CHANNEL } from "./contract";
+import { PROJECT_ICONS_TAG } from "./rpc-tags";
 import plugin from "./server";
+import { deferred } from "./test-fixtures";
 import { createFakePluginHost, disposers, standardProject } from "./test-server";
+
+const svgFile = (content: string) => ({
+  content,
+  contentEncoding: "utf8" as const,
+  mimeType: "image/svg+xml",
+  sizeBytes: Buffer.byteLength(content),
+});
+
+const iconHash = (content: string) => createHash("sha256").update(content).digest("hex");
+
+afterEach(() => vi.useRealTimers());
 
 describe("project icons", () => {
   it("stores per-project choices and searches only supported image files", async () => {
@@ -147,7 +163,7 @@ describe("project icons", () => {
     await expect(response.text()).resolves.toContain("<svg");
     expect(harness.inspection.sdk.callsTo("projects.fileContent")).toEqual([
       [{ projectId: "proj_1", hostId: "host_1", path: "package.json" }],
-      [{ projectId: "proj_1", hostId: "host_1", path: "favicon.svg" }],
+      ...PROJECT_ICON_CANDIDATES.slice(0, 6).map((path) => [{ projectId: "proj_1", hostId: "host_1", path }]),
     ]);
   });
 
@@ -250,23 +266,23 @@ describe("project icons", () => {
     expect(response.headers.get("x-bb-sidebar-icon-missing")).toBe("1");
   });
 
-  it("does not cache a failed icon read as a missing icon", async () => {
+  it("stops at an unavailable candidate batch and retries the host after 60 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = Date.now();
     const project = standardProject();
+    const siblingRead = deferred<ReturnType<typeof svgFile>>();
     let hostReady = false;
     const { bb, harness } = createFakePluginHost({
       pluginId: "bb-sidebar",
       sdk: {
         projects: {
           get: async () => project,
+          list: async () => [project],
           fileContent: async ({ path }) => {
-            if (!hostReady) throw new Error("Host host_1 is not connected");
-            if (path !== "icon.svg") throw new Error("not found");
-            return {
-              content: '<svg xmlns="http://www.w3.org/2000/svg"/>',
-              contentEncoding: "utf8" as const,
-              mimeType: "image/svg+xml",
-              sizeBytes: 46,
-            };
+            if (!hostReady && path === "favicon.svg") throw new Error("Host host_1 is not connected");
+            if (!hostReady && path === "favicon.ico") return siblingRead.promise;
+            if (path === "icon.svg" && hostReady) return svgFile("<svg/>");
+            throw new Error("ENOENT");
           },
         },
       },
@@ -274,15 +290,179 @@ describe("project icons", () => {
     await plugin(bb);
     disposers.push(() => harness.lifecycle.dispose());
 
-    const failed = await harness.behavior.fetchHttp("GET", "/project-icon?projectId=proj_1");
+    const getIcon = () => harness.behavior.fetchHttp("GET", "/project-icon?projectId=proj_1");
+    const listPresence = () => harness.behavior.callRpc("listProjectIconPresence", {});
+    const failed = await getIcon();
+    siblingRead.reject(new Error("ENOENT"));
     expect(failed.status).toBe(503);
     expect(failed.headers.get("cache-control")).toBe("no-store");
     expect(failed.headers.get("x-bb-sidebar-icon-missing")).toBeNull();
+    const fileCalls = harness.inspection.sdk.callsTo("projects.fileContent");
+    expect(fileCalls.map(([args]) => (args as { path: string }).path)).toEqual([
+      "package.json",
+      ...PROJECT_ICON_CANDIDATES.slice(0, 6),
+    ]);
+    expect(harness.inspection.sdk.callsTo("projects.files")).toEqual([]);
 
     hostReady = true;
-    const recovered = await harness.behavior.fetchHttp("GET", "/project-icon?projectId=proj_1");
+    vi.setSystemTime(now + 59_999);
+    expect((await getIcon()).status).toBe(503);
+    await expect(listPresence()).resolves.toEqual({ projects: { proj_1: null } });
+    expect(harness.inspection.sdk.callsTo("projects.fileContent")).toEqual(fileCalls);
+
+    vi.setSystemTime(now + 60_000);
+    await expect(listPresence()).resolves.toEqual({ projects: { proj_1: null } });
+    const recovered = await getIcon();
     expect(recovered.status).toBe(200);
-    await expect(recovered.text()).resolves.toContain("<svg");
+    await expect(recovered.text()).resolves.toBe("<svg/>");
+    await expect(listPresence()).resolves.toEqual({ projects: { proj_1: iconHash("<svg/>") } });
+  });
+
+  it("returns a stale miss while deduplicating refreshes and publishes only when presence changes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = Date.now();
+    const project = standardProject();
+    const refreshedIcon = deferred<ReturnType<typeof svgFile>>();
+    let found = false;
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "bb-sidebar",
+      sdk: {
+        projects: {
+          get: async () => project,
+          list: async () => [project],
+          files: async () => ({ files: [], truncated: false }),
+          fileContent: async ({ path }) => {
+            if (found && path === "favicon.svg") return refreshedIcon.promise;
+            throw new Error("ENOENT");
+          },
+        },
+      },
+    });
+    await plugin(bb);
+    disposers.push(() => harness.lifecycle.dispose());
+
+    const listPresence = () => harness.behavior.callRpc("listProjectIconPresence", {});
+    const getIcon = () => harness.behavior.fetchHttp("GET", "/project-icon?projectId=proj_1");
+    const manifestReads = () =>
+      harness.inspection.sdk
+        .callsTo("projects.fileContent")
+        .filter(([args]) => (args as { path: string }).path === "package.json");
+    await expect(listPresence()).resolves.toEqual({ projects: { proj_1: false } });
+    found = true;
+    vi.setSystemTime(now + 15 * 60_000 - 1);
+    await expect(listPresence()).resolves.toEqual({ projects: { proj_1: false } });
+    expect(manifestReads()).toHaveLength(1);
+
+    vi.setSystemTime(now + 15 * 60_000);
+    await expect(Promise.all([listPresence(), listPresence()])).resolves.toEqual([
+      { projects: { proj_1: false } },
+      { projects: { proj_1: false } },
+    ]);
+    expect(manifestReads()).toHaveLength(2);
+    expect(harness.inspection.realtimeSignals).toEqual([]);
+    expect(harness.inspection.experimental_rpcInvalidations).toEqual([]);
+
+    refreshedIcon.resolve(svgFile("<svg/>"));
+    expect((await getIcon()).status).toBe(200);
+    expect(harness.inspection.realtimeSignals).toEqual([
+      { channel: PROJECT_ICONS_CHANNEL, payload: { projectId: "proj_1" } },
+    ]);
+    expect(harness.inspection.experimental_rpcInvalidations).toEqual([[PROJECT_ICONS_TAG]]);
+    await expect(listPresence()).resolves.toEqual({ projects: { proj_1: iconHash("<svg/>") } });
+
+    vi.setSystemTime(now + 45 * 60_000 - 1);
+    await listPresence();
+    expect(manifestReads()).toHaveLength(2);
+    vi.setSystemTime(now + 45 * 60_000);
+    await listPresence();
+    expect((await getIcon()).status).toBe(200);
+    expect(manifestReads()).toHaveLength(3);
+    expect(harness.inspection.realtimeSignals).toHaveLength(1);
+    expect(harness.inspection.experimental_rpcInvalidations).toHaveLength(1);
+  });
+
+  it("bounds the cold wait and publishes only the result that missed the response budget", async () => {
+    const project = standardProject();
+    const slowProject = { ...project, id: "proj_slow" };
+    const slowRead = deferred<ReturnType<typeof svgFile>>();
+    const slowReadStarted = deferred<void>();
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "bb-sidebar",
+      sdk: {
+        projects: {
+          get: async ({ projectId }) => (projectId === project.id ? project : slowProject),
+          list: async () => [project, slowProject],
+          fileContent: async ({ projectId, path }) => {
+            if (path !== "favicon.svg") throw new Error("ENOENT");
+            if (projectId === project.id) return svgFile("<svg/>");
+            slowReadStarted.resolve();
+            return slowRead.promise;
+          },
+        },
+      },
+    });
+    await plugin(bb);
+    disposers.push(() => harness.lifecycle.dispose());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const listPresence = () => harness.behavior.callRpc("listProjectIconPresence", {});
+    const reply = vi.fn();
+    const response = listPresence().then(reply);
+    await slowReadStarted.promise;
+    await vi.advanceTimersByTimeAsync(249);
+    expect(reply).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reply).toHaveBeenCalledWith({ projects: { proj_1: iconHash("<svg/>"), proj_slow: null } });
+    await response;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(harness.inspection.realtimeSignals).toEqual([]);
+    expect(harness.inspection.experimental_rpcInvalidations).toEqual([]);
+
+    slowRead.resolve(svgFile("<svg id='slow'/>"));
+    expect((await harness.behavior.fetchHttp("GET", "/project-icon?projectId=proj_slow")).status).toBe(200);
+    expect(harness.inspection.realtimeSignals).toEqual([
+      { channel: PROJECT_ICONS_CHANNEL, payload: { projectId: "proj_slow" } },
+    ]);
+    expect(harness.inspection.experimental_rpcInvalidations).toEqual([[PROJECT_ICONS_TAG]]);
+    await expect(listPresence()).resolves.toEqual({
+      projects: { proj_1: iconHash("<svg/>"), proj_slow: iconHash("<svg id='slow'/>") },
+    });
+
+    await harness.behavior.callRpc("setProjectIcon", { projectId: project.id, path: "favicon.svg" });
+    await expect(listPresence()).resolves.toEqual({
+      projects: { proj_1: iconHash("<svg/>"), proj_slow: iconHash("<svg id='slow'/>") },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("picks the earliest candidate even when a lower priority candidate finishes first", async () => {
+    const project = standardProject();
+    const firstCandidate = deferred<ReturnType<typeof svgFile>>();
+    const secondCandidateStarted = deferred<void>();
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "bb-sidebar",
+      sdk: {
+        projects: {
+          get: async () => project,
+          fileContent: async ({ path }) => {
+            if (path === "favicon.svg") return firstCandidate.promise;
+            if (path === "icon.svg") {
+              secondCandidateStarted.resolve();
+              return svgFile("<svg id='second'/>");
+            }
+            throw new Error("ENOENT");
+          },
+        },
+      },
+    });
+    await plugin(bb);
+    disposers.push(() => harness.lifecycle.dispose());
+
+    const response = harness.behavior.fetchHttp("GET", "/project-icon?projectId=proj_1");
+    await secondCandidateStarted.promise;
+    firstCandidate.resolve(svgFile("<svg id='first'/>"));
+    await expect((await response).text()).resolves.toBe("<svg id='first'/>");
+    expect(harness.inspection.sdk.callsTo("projects.fileContent")).toHaveLength(7);
   });
 
   it("does not reuse or cache an icon resolution that was invalidated", async () => {

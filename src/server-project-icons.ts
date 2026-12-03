@@ -14,6 +14,7 @@ import {
 } from "./project-icon-discovery";
 import { PROJECT_ICONS_CHANNEL } from "./contract";
 import { PROJECT_ICONS_TAG } from "./rpc-tags";
+
 interface StoredProjectIconRow {
   project_id: string;
   path: string;
@@ -49,9 +50,24 @@ const PROJECT_ICON_SOURCE_FILES = [
 
 const PROJECT_ICON_MAX_BYTES = 1_000_000;
 
-const PROJECT_ICON_CACHE_MS = 5 * 60_000;
+const PROJECT_ICON_CACHE_MS = 30 * 60_000;
+const PROJECT_ICON_MISS_CACHE_MS = 15 * 60_000;
+const PROJECT_ICON_UNAVAILABLE_CACHE_MS = 60_000;
+const PROJECT_ICON_BATCH_SIZE = 6;
+const LIST_PRESENCE_COLD_BUDGET_MS = 250;
 
-const PROJECT_ICON_MISS_CACHE_MS = 30_000;
+type ProjectIconPresence = string | false | null;
+
+class ProjectIconUnavailableError extends Error {}
+
+async function optionalProjectFile<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (error) {
+    if (isMissingFileError(error)) return null;
+    throw new ProjectIconUnavailableError("Project icon files could not be read", { cause: error });
+  }
+}
 
 // Only a file that does not exist is a real miss. Any other read failure, such
 // as a host that is still connecting, must not be cached as "no icon".
@@ -82,9 +98,22 @@ function iconMimeType(path: string, reported: string): string {
 }
 
 export function createServerProjectIcons(ctx: ServerContext) {
-  const projectIconCache = new Map<string, { expiresAt: number; icon: ResolvedProjectIcon | null }>();
+  const projectIconCache = new Map<
+    string,
+    { expiresAt: number; icon: ResolvedProjectIcon | null; unavailable?: boolean }
+  >();
+  const lastKnownPresence = new Map<string, ProjectIconPresence>();
+  const pendingProjectIconResolutions = new Map<
+    string,
+    { promise: Promise<ResolvedProjectIcon | null>; notifyOnPresenceChange: boolean }
+  >();
 
-  const pendingProjectIconResolutions = new Map<string, Promise<ResolvedProjectIcon | null>>();
+  const iconCacheKey = (projectId: string, environmentId: string | null) => `${projectId}\0${environmentId ?? ""}`;
+
+  const publishProjectIconChange = (projectId: string) => {
+    ctx.bb.rpc.experimental_invalidate([PROJECT_ICONS_TAG]);
+    ctx.bb.realtime.publish(PROJECT_ICONS_CHANNEL, { projectId });
+  };
 
   const projectIconGenerations = new Map<string, number>();
 
@@ -112,6 +141,7 @@ export function createServerProjectIcons(ctx: ServerContext) {
       .get(projectId) as StoredProjectIconUploadRow | undefined) ?? null;
 
   const clearProjectIconCache = (projectId: string): void => {
+    lastKnownPresence.delete(projectId);
     projectIconGenerations.set(projectId, (projectIconGenerations.get(projectId) ?? 0) + 1);
     for (const key of projectIconCache.keys()) {
       if (key.startsWith(`${projectId}\0`)) projectIconCache.delete(key);
@@ -156,20 +186,13 @@ export function createServerProjectIcons(ctx: ServerContext) {
     return hostId ? ctx.bb.sdk.projects.files({ ...request, hostId }) : ctx.bb.sdk.projects.files(request);
   };
 
-  const readManifestIconPath = async (projectId: string, environmentId: string | null): Promise<string | null> => {
-    try {
-      return manifestProjectIconPath(await readProjectFile(projectId, environmentId, "package.json"));
-    } catch (error) {
-      if (isMissingFileError(error)) return null;
-      throw error;
-    }
-  };
-
   const searchProjectIcons = async (projectId: string, environmentId: string | null): Promise<string[]> => {
     const results = await Promise.all(
-      PROJECT_ICON_SEARCH_QUERIES.map((query) => listProjectFiles(projectId, environmentId, query)),
+      PROJECT_ICON_SEARCH_QUERIES.map((query) =>
+        optionalProjectFile(listProjectFiles(projectId, environmentId, query)),
+      ),
     );
-    return rankDiscoveredProjectIcons(results.flatMap((result) => result.files.map((file) => file.path)));
+    return rankDiscoveredProjectIcons(results.flatMap((result) => result?.files.map((file) => file.path) ?? []));
   };
 
   const tryProjectIcon = async (
@@ -179,144 +202,166 @@ export function createServerProjectIcons(ctx: ServerContext) {
   ): Promise<ResolvedProjectIcon | null> => {
     const normalized = normalizeProjectIconPath(path);
     if (!normalized) return null;
-    try {
-      const file = await readProjectFile(projectId, environmentId, normalized);
-      if (file.sizeBytes > PROJECT_ICON_MAX_BYTES) return null;
-      return {
-        ...file,
-        mimeType: iconMimeType(normalized, file.mimeType),
-        path: normalized,
-      };
-    } catch (error) {
-      if (isMissingFileError(error)) return null;
-      throw error;
-    }
+    const file = await optionalProjectFile(readProjectFile(projectId, environmentId, normalized));
+    if (!file || file.sizeBytes > PROJECT_ICON_MAX_BYTES) return null;
+    return { ...file, mimeType: iconMimeType(normalized, file.mimeType), path: normalized };
   };
 
   const resolveProjectIconUncached = async (
     projectId: string,
     environmentId: string | null,
-    generation: number,
   ): Promise<ResolvedProjectIcon | null> => {
-    const cacheKey = `${projectId}\0${environmentId ?? ""}`;
     const upload = readProjectIconUpload(projectId);
     if (upload) {
-      const icon = await resizeProjectIcon({
+      return {
         content: upload.content_base64,
-        contentEncoding: "base64" as const,
+        contentEncoding: "base64",
         mimeType: upload.mime_type,
         path: upload.filename,
         sizeBytes: upload.size_bytes,
-      });
-      if (projectIconGeneration(projectId) === generation) {
-        projectIconCache.set(cacheKey, {
-          expiresAt: Date.now() + PROJECT_ICON_CACHE_MS,
-          icon,
-        });
-      }
-      return icon;
+      };
     }
-    const candidates: string[] = [];
+
+    const readIcon = (path: string) => tryProjectIcon(projectId, environmentId, path);
+    const triedPaths = new Set<string>();
     const customPath = readProjectIconOverride(projectId);
-    if (customPath) candidates.push(customPath);
-    let icon: ResolvedProjectIcon | null = null;
-    let unavailable = false;
-    try {
-      const manifestPath = await readManifestIconPath(projectId, environmentId);
-      if (manifestPath) candidates.push(manifestPath);
-    } catch {
-      unavailable = true;
+    if (customPath) {
+      triedPaths.add(customPath);
+      const icon = await readIcon(customPath);
+      if (icon) return icon;
     }
-    candidates.push(...PROJECT_ICON_CANDIDATES);
-    for (const candidate of new Set(candidates)) {
-      try {
-        icon = await tryProjectIcon(projectId, environmentId, candidate);
-      } catch {
-        unavailable = true;
-        continue;
-      }
-      if (icon) break;
+
+    const manifest = await optionalProjectFile(readProjectFile(projectId, environmentId, "package.json"));
+    const manifestPath = manifest && manifestProjectIconPath(manifest);
+    if (manifestPath && !triedPaths.has(manifestPath)) {
+      triedPaths.add(manifestPath);
+      const icon = await readIcon(manifestPath);
+      if (icon) return icon;
     }
-    if (!icon) {
-      for (const sourcePath of PROJECT_ICON_SOURCE_FILES) {
-        try {
-          const source = await readProjectFile(projectId, environmentId, sourcePath);
-          if (source.contentEncoding !== "utf8" || source.sizeBytes > PROJECT_ICON_MAX_BYTES) {
-            continue;
-          }
-          const href = extractProjectIconHref(source.content);
-          if (!href) continue;
-          for (const path of iconPathsForHref(href)) {
-            icon = await tryProjectIcon(projectId, environmentId, path);
-            if (icon) break;
-          }
-          if (icon) break;
-        } catch (error) {
-          // Each source file is optional.
-          if (!isMissingFileError(error)) unavailable = true;
-        }
+
+    const candidates = PROJECT_ICON_CANDIDATES.filter((path) => !triedPaths.has(path));
+    for (const path of candidates) triedPaths.add(path);
+    for (let offset = 0; offset < candidates.length; offset += PROJECT_ICON_BATCH_SIZE) {
+      const batch = candidates.slice(offset, offset + PROJECT_ICON_BATCH_SIZE);
+      const icons = await Promise.all(batch.map(readIcon));
+      const icon = icons.find((candidate) => candidate !== null);
+      if (icon) return icon;
+    }
+
+    const sources = await Promise.all(
+      PROJECT_ICON_SOURCE_FILES.map((path) => optionalProjectFile(readProjectFile(projectId, environmentId, path))),
+    );
+    for (const source of sources) {
+      if (source?.contentEncoding !== "utf8" || source.sizeBytes > PROJECT_ICON_MAX_BYTES) continue;
+      const href = extractProjectIconHref(source.content);
+      if (!href) continue;
+      for (const path of iconPathsForHref(href)) {
+        const icon = await readIcon(path);
+        if (icon) return icon;
       }
     }
-    if (!icon) {
-      try {
-        for (const path of await searchProjectIcons(projectId, environmentId)) {
-          if (candidates.includes(path)) continue;
-          try {
-            icon = await tryProjectIcon(projectId, environmentId, path);
-          } catch {
-            unavailable = true;
-            continue;
-          }
-          if (icon) break;
-        }
-      } catch {
-        unavailable = true;
-      }
+
+    for (const path of await searchProjectIcons(projectId, environmentId)) {
+      if (triedPaths.has(path)) continue;
+      const icon = await readIcon(path);
+      if (icon) return icon;
     }
-    if (!icon && unavailable) {
-      throw new Error(`Project icon files for ${projectId} could not be read`);
-    }
-    if (icon) icon = await resizeProjectIcon(icon);
-    if (projectIconGeneration(projectId) === generation) {
-      projectIconCache.set(cacheKey, {
-        expiresAt: Date.now() + (icon ? PROJECT_ICON_CACHE_MS : PROJECT_ICON_MISS_CACHE_MS),
-        icon,
-      });
-    }
-    return icon;
+    return null;
   };
 
-  const resolveProjectIcon = (projectId: string, environmentId: string | null): Promise<ResolvedProjectIcon | null> => {
-    const cacheKey = `${projectId}\0${environmentId ?? ""}`;
+  const resolveProjectIcon = (
+    projectId: string,
+    environmentId: string | null,
+    notifyOnPresenceChange = false,
+  ): Promise<ResolvedProjectIcon | null> => {
+    const cacheKey = iconCacheKey(projectId, environmentId);
     const cached = projectIconCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
+      if (cached.unavailable)
+        return Promise.reject(new ProjectIconUnavailableError("Project icon files could not be read"));
       return Promise.resolve(cached.icon);
     }
     const pending = pendingProjectIconResolutions.get(cacheKey);
-    if (pending) return pending;
+    if (pending) {
+      if (notifyOnPresenceChange) pending.notifyOnPresenceChange = true;
+      return pending.promise;
+    }
+
     const generation = projectIconGeneration(projectId);
-    const resolution = resolveProjectIconUncached(projectId, environmentId, generation).finally(() => {
-      if (pendingProjectIconResolutions.get(cacheKey) === resolution) {
-        pendingProjectIconResolutions.delete(cacheKey);
-      }
-    });
+    const cacheResolution = (icon: ResolvedProjectIcon | null, unavailable = false) => {
+      if (projectIconGeneration(projectId) !== generation) return;
+      const ttl = unavailable
+        ? PROJECT_ICON_UNAVAILABLE_CACHE_MS
+        : icon
+          ? PROJECT_ICON_CACHE_MS
+          : PROJECT_ICON_MISS_CACHE_MS;
+      projectIconCache.set(cacheKey, { expiresAt: Date.now() + ttl, icon, unavailable });
+      if (environmentId !== null) return;
+      const previous = lastKnownPresence.get(projectId) ?? null;
+      const presence = icon ? createHash("sha256").update(icon.content).digest("hex") : unavailable ? null : false;
+      lastKnownPresence.set(projectId, presence);
+      if (resolution.notifyOnPresenceChange && presence !== previous) publishProjectIconChange(projectId);
+    };
+
+    const resolution = {
+      notifyOnPresenceChange,
+      promise: resolveProjectIconUncached(projectId, environmentId)
+        .then(
+          async (found) => {
+            const icon = found && (await resizeProjectIcon(found));
+            cacheResolution(icon);
+            return icon;
+          },
+          (error: unknown) => {
+            if (error instanceof ProjectIconUnavailableError) cacheResolution(null, true);
+            throw error;
+          },
+        )
+        .finally(() => {
+          if (pendingProjectIconResolutions.get(cacheKey) === resolution)
+            pendingProjectIconResolutions.delete(cacheKey);
+        }),
+    };
     pendingProjectIconResolutions.set(cacheKey, resolution);
-    return resolution;
+    return resolution.promise;
   };
 
   const handlers = {
     async listProjectIconPresence() {
       const projects = await ctx.bb.sdk.projects.list();
-      const entries = await Promise.all(
-        projects.map(async (project) => {
-          try {
-            const icon = await resolveProjectIcon(project.id, null);
-            return [project.id, icon ? createHash("sha256").update(icon.content).digest("hex") : false] as const;
-          } catch {
-            return [project.id, null] as const;
-          }
-        }),
-      );
+      const entries = new Map<string, ProjectIconPresence>();
+      const cold = new Map<string, Promise<ResolvedProjectIcon | null>>();
+      const now = Date.now();
+      for (const { id } of projects) {
+        const cached = projectIconCache.get(iconCacheKey(id, null));
+        const presence = lastKnownPresence.get(id);
+        entries.set(id, presence ?? null);
+        if (cached && cached.expiresAt > now) continue;
+        if (presence !== undefined) {
+          void resolveProjectIcon(id, null, true).catch(() => {});
+        } else {
+          cold.set(id, resolveProjectIcon(id, null));
+        }
+      }
+      if (cold.size > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.allSettled(cold.values()),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, LIST_PRESENCE_COLD_BUDGET_MS);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+        for (const id of cold.keys()) {
+          const presence = lastKnownPresence.get(id);
+          entries.set(id, presence ?? null);
+          const pending = pendingProjectIconResolutions.get(iconCacheKey(id, null));
+          if (presence === undefined && pending) pending.notifyOnPresenceChange = true;
+        }
+      }
       return { projects: Object.fromEntries(entries) };
     },
     async listProjectIconSettings() {
@@ -382,8 +427,7 @@ export function createServerProjectIcons(ctx: ServerContext) {
         })();
       }
       clearProjectIconCache(projectId);
-      ctx.bb.rpc.experimental_invalidate([PROJECT_ICONS_TAG]);
-      ctx.bb.realtime.publish(PROJECT_ICONS_CHANNEL, { projectId });
+      publishProjectIconChange(projectId);
       return { customPath: normalized, customUploadName: null };
     },
     async uploadProjectIcon({ projectId, filename, mimeType, contentBase64 }) {
@@ -416,8 +460,7 @@ export function createServerProjectIcons(ctx: ServerContext) {
         ctx.db.prepare(`DELETE FROM project_icons WHERE project_id = ?`).run(projectId);
       })();
       clearProjectIconCache(projectId);
-      ctx.bb.rpc.experimental_invalidate([PROJECT_ICONS_TAG]);
-      ctx.bb.realtime.publish(PROJECT_ICONS_CHANNEL, { projectId });
+      publishProjectIconChange(projectId);
       return {
         customPath: null,
         customUploadName: normalizedFilename,
