@@ -10,6 +10,10 @@ import { sortPinnedThreads } from "./pinned-order";
 import { EMPTY_RECLAIM } from "./reclaim";
 import { runThreadTasks } from "./thread-tasks";
 
+// Trees up to this size are reread with one list per thread plus one for the
+// tree itself; the whole list is a request per 500 threads.
+const MAX_TARGETED_REREAD = 8;
+
 export function createServerSettleActions(
   ctx: ServerContext,
   lifecycle: ReturnType<typeof createServerLifecycle>,
@@ -54,21 +58,27 @@ export function createServerSettleActions(
   /**
    * The settling tree as it is now, for the check just before its rows are
    * written. Unpinning takes time, so it needs the whole list again. Without
-   * it, only a change during the first list can matter, and reading the tree's
-   * own threads finds that in one request. bb takes at most 200 IDs per list.
+   * it, only a change during the first list can matter: a change to a thread
+   * in the tree, or a thread that joined it, which has a parent in the tree.
+   * For a small tree, reading those directly is less than the whole list.
    */
   const rereadSettleTree = async (threadId: string, ids: ReadonlySet<string>, unpinned: boolean) => {
-    if (unpinned || ids.size > 200) return loadSettleTree(threadId);
-    const threads = await ctx.bb.sdk.threads.list({
-      threadIds: [...ids],
-      archived: false,
-      includeHidden: true,
-      limit: ids.size,
-    });
+    if (unpinned || ids.size > MAX_TARGETED_REREAD) return loadSettleTree(threadId);
+    const { list } = ctx.bb.sdk.threads;
+    // One more than the tree already has, so a page of children cannot be
+    // full of known threads and leave a new one out.
+    const limit = ids.size + 1;
+    const pages = await Promise.all([
+      list({ threadIds: [...ids], archived: false, includeHidden: true, limit }),
+      ...[...ids].map((id) => list({ parentThreadId: id, archived: false, includeHidden: true, limit })),
+    ]);
     // Copies, as in loadPolicyThreads: cleanup compares later reads with these.
-    return threads.flatMap((thread) =>
-      thread.archivedAt === null && thread.deletedAt === null ? [{ ...thread }] : [],
-    );
+    const current = new Map<string, CleanupThread>();
+    for (const thread of pages.flat()) {
+      if (thread.archivedAt === null && thread.deletedAt === null && !current.has(thread.id))
+        current.set(thread.id, { ...thread });
+    }
+    return [...current.values()];
   };
 
   const handlers = {

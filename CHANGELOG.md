@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **Settle moves a thread sooner when you have many threads.** Settling read bb's whole thread list twice before the row moved. When no thread in the tree is pinned, the second read now covers only the threads being settled. A thread that starts working, moves, is pinned or is archived while you settle still stops the settle as before. Settling a pinned thread, or a tree of more than 200 threads, still reads the whole list twice.
+- **Settle moves a thread sooner when you have many threads.** Settling read bb's whole thread list twice before the row moved. When no thread in the tree is pinned, the second read now covers only the threads being settled and their children. A thread that starts working, joins or leaves the tree, is pinned or is archived while you settle still stops the settle as before. Settling a pinned thread, or a tree of more than eight threads, still reads the whole list twice.
 
 ## [0.3.14] - 2026-11-21
 

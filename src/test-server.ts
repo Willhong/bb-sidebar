@@ -16,7 +16,11 @@ export const createFakePluginHost = (options: Parameters<typeof createHost>[0]) 
         const projects = await result.bb.sdk.projects.list({ include: "threads", includePersonal: true });
         const all = projects.flatMap((p) => ("threads" in p ? p.threads : []));
         // bb 0.47 filters by id server-side; unknown ids are left out.
-        const threads = args?.threadIds ? all.filter((thread) => args.threadIds!.includes(thread.id)) : all;
+        const threads = all.filter(
+          (thread) =>
+            (!args?.threadIds || args.threadIds.includes(thread.id)) &&
+            (!args?.parentThreadId || thread.parentThreadId === args.parentThreadId),
+        );
         const offset = args?.offset ?? 0;
         return threads.slice(offset, offset + (args?.limit ?? 100));
       },
