@@ -22,6 +22,7 @@ import { ChildThreadDisplayContext, type ChildThreadDisplay } from "./ChildThrea
 import { OpenPortsProvider, type PortScanScope } from "./OpenPorts";
 import type { ActiveSortMode } from "./inbox-layout";
 import type { useRenamingShelfLocks } from "./useRenamingShelfLocks";
+import type { ChildThreadTrees } from "./useChildThreadTrees";
 
 interface InboxContextInputs {
   providerById: ReadonlyMap<string, SidebarProvider>;
@@ -31,7 +32,6 @@ interface InboxContextInputs {
   sidebarSettings: SidebarSettingsValues | null;
   snoozePresets: readonly ConfiguredSnoozePreset[];
   lifecycle: LifecycleApi;
-  childrenByParentId: ReadonlyMap<string, readonly PluginSidebarThread[]>;
   activeThreadId: string | null;
   now: number;
   onNavigate: () => void;
@@ -58,7 +58,6 @@ export function useInboxContextValues({
   sidebarSettings,
   snoozePresets,
   lifecycle,
-  childrenByParentId,
   activeThreadId,
   now,
   onNavigate,
@@ -84,18 +83,8 @@ export function useInboxContextValues({
       sidebarSettings,
       snoozePresets,
       lifecycle,
-      childrenByParentId,
     }),
-    [
-      providerById,
-      projectNameById,
-      projectIconRevision,
-      projects,
-      sidebarSettings,
-      snoozePresets,
-      lifecycle,
-      childrenByParentId,
-    ],
+    [providerById, projectNameById, projectIconRevision, projects, sidebarSettings, snoozePresets, lifecycle],
   );
   const actions = useMemo(
     () => ({
@@ -138,11 +127,14 @@ export function useInboxContextValues({
 
 type InboxValues = ReturnType<typeof useInboxContextValues>;
 const InboxEnvironmentContext = createContext<InboxValues["environment"] | null>(null);
+// Apart from the environment, which every row reads: this changes with any child thread.
+const InboxChildTreesContext = createContext<ChildThreadTrees | null>(null);
 const InboxActionsContext = createContext<InboxValues["actions"] | null>(null);
 const InboxActivityContext = createContext<InboxValues["activity"] | null>(null);
 
 export function InboxProvider({
   value,
+  childTrees,
   listAnimationController,
   workingSince,
   childDisplay,
@@ -150,6 +142,7 @@ export function InboxProvider({
   children,
 }: {
   value: InboxValues;
+  childTrees: ChildThreadTrees;
   listAnimationController: ListAnimationController;
   workingSince: WorkingSince;
   childDisplay: ChildThreadDisplay;
@@ -169,9 +162,11 @@ export function InboxProvider({
           <ChildThreadDisplayContext.Provider value={childDisplay}>
             <OpenPortsProvider scope={portScope}>
               <InboxEnvironmentContext.Provider value={value.environment}>
-                <InboxActionsContext.Provider value={value.actions}>
-                  <InboxActivityContext.Provider value={value.activity}>{children}</InboxActivityContext.Provider>
-                </InboxActionsContext.Provider>
+                <InboxChildTreesContext.Provider value={childTrees}>
+                  <InboxActionsContext.Provider value={value.actions}>
+                    <InboxActivityContext.Provider value={value.activity}>{children}</InboxActivityContext.Provider>
+                  </InboxActionsContext.Provider>
+                </InboxChildTreesContext.Provider>
               </InboxEnvironmentContext.Provider>
             </OpenPortsProvider>
           </ChildThreadDisplayContext.Provider>
@@ -194,9 +189,14 @@ export function useInboxEnvironment() {
   return useRequiredContext(InboxEnvironmentContext);
 }
 
+/** It changes with any child thread, so a row takes its own tree as a prop instead. */
+export function useInboxChildTrees() {
+  return useRequiredContext(InboxChildTreesContext);
+}
+
 /** The inbox's children by parent, side chats included; null outside the inbox. */
 export function useInboxChildrenByParent() {
-  return useContext(InboxEnvironmentContext)?.childrenByParentId ?? null;
+  return useContext(InboxChildTreesContext)?.childrenByParentId ?? null;
 }
 
 export function useInboxActions() {
@@ -208,7 +208,7 @@ export function useInboxActivity() {
 }
 
 type ExplicitChildListInputs = {
-  childrenByParent: ReadonlyMap<string, readonly PluginSidebarThread[]>;
+  projectNameById: ReadonlyMap<string, string>;
   /** Runs on a click that bb's link routing opens; it does not navigate. */
   onThreadOpen: () => void;
 };
@@ -223,11 +223,11 @@ export function useInboxChildList<T extends InboxChildListInputs>(props: T) {
   const environment = useContext(InboxEnvironmentContext);
   const actions = useContext(InboxActionsContext);
   const activity = useContext(InboxActivityContext);
-  const childrenByParent = props.childrenByParent ?? requireInboxContext(environment).childrenByParentId;
+  const projectNameById = props.projectNameById ?? requireInboxContext(environment).projectNameById;
   const onThreadOpen = props.onThreadOpen ?? requireInboxContext(actions).onNavigate;
   return {
     ...props,
-    childrenByParent,
+    projectNameById,
     onThreadOpen,
     now: props.now ?? activity?.now,
     activeThreadId: props.activeThreadId !== undefined ? props.activeThreadId : activity?.activeThreadId,

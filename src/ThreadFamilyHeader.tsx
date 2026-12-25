@@ -25,6 +25,10 @@ export function ThreadFamilyHeader({ threadId, isCompactViewport }: ThreadFamily
   const providerById = useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers]);
   const display = useChildThreadDisplayValue(settings, providerById);
   const childrenByParent = useMemo(() => childThreadsByParent(threads, display.sort), [threads, display.sort]);
+  const projectNameById = useMemo(
+    () => new Map(snapshot.projects.map((project) => [project.id, project.name])),
+    [snapshot.projects],
+  );
   const thread = threads.find((candidate) => candidate.id === threadId);
   const parent = thread?.parentThreadId
     ? threads.find((candidate) => candidate.id === thread.parentThreadId && !candidate.isArchived)
@@ -44,6 +48,7 @@ export function ThreadFamilyHeader({ threadId, isCompactViewport }: ThreadFamily
             key={threadId}
             children={children}
             childrenByParent={childrenByParent}
+            projectNameById={projectNameById}
             projectId={thread?.projectId}
             showLabel={!isCompactViewport}
             labelClass={labelClass}
@@ -84,12 +89,14 @@ function ParentChip({
 function ChildrenChip({
   children,
   childrenByParent,
+  projectNameById,
   projectId,
   showLabel,
   labelClass,
 }: {
   children: readonly PluginSidebarThread[];
   childrenByParent: ReadonlyMap<string, readonly PluginSidebarThread[]>;
+  projectNameById: ReadonlyMap<string, string>;
   projectId?: string;
   showLabel: boolean;
   labelClass: string;
@@ -130,6 +137,7 @@ function ChildrenChip({
           <ChildThreadList
             threads={children}
             childrenByParent={childrenByParent}
+            projectNameById={projectNameById}
             parentProjectId={projectId}
             now={now}
             surface="header"

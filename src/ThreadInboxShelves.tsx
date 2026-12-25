@@ -15,7 +15,9 @@ import type { GroupAlert, ProjectViewUnit } from "./inbox-layout";
 import { DRAG_LIFT_CLASS } from "./drag-preview";
 import { GroupAlertDots, groupAlertPhrase } from "./GroupAlertDots";
 import { environmentLabel } from "./environment-groups";
-import { useInboxEnvironment, useInboxActions, useInboxActivity } from "./InboxContext";
+import { useInboxEnvironment, useInboxActions, useInboxActivity, useInboxChildTrees } from "./InboxContext";
+import { reuseList } from "./reuse";
+import { useReused } from "./useReused";
 import { ThreadCardWindow } from "./ThreadCardWindow";
 
 export const SETTLED_PAGE_SIZE = 25;
@@ -32,7 +34,7 @@ export function CompactShelf({
   expanded,
   onToggle,
   shelf,
-  visibleThreads,
+  visibleThreads: listedThreads,
   settledLimit,
   onLoadMore,
   expandedChildParentIds,
@@ -51,8 +53,11 @@ export function CompactShelf({
   const { lifecycle } = useInboxEnvironment();
   const { activeThreadId, now: clockNow } = useInboxActivity();
   const { onNavigate } = useInboxActions();
+  const childTrees = useInboxChildTrees();
+  // Reused so that `now`, and with it every row here, waits for a change on this shelf.
+  const visibleThreads = useReused(listedThreads, reuseList);
   const attachListMotionRef = useListMotion<HTMLUListElement>();
-  const now = useMemo(() => Date.now(), [clockNow, visibleThreads]);
+  const now = useMemo(() => Date.now(), [clockNow, visibleThreads, lifecycle]);
   if (threads.length === 0 && shelf !== "settled") return null;
   const limit = shelf === "settled" ? (settledLimit ?? threads.length) : threads.length;
   const hasMore = shelf === "settled" && threads.length > limit;
@@ -81,6 +86,7 @@ export function CompactShelf({
             wakeAt={lifecycle.wakeAtFor(thread)}
             now={now}
             childrenExpanded={expandedChildParentIds.has(thread.id)}
+            childTree={childTrees.childTreeFor(thread.id)}
           />
         ))}
       </ul>

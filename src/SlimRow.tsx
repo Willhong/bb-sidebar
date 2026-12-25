@@ -15,6 +15,7 @@ import { rowKeyshortcuts } from "./lib/keyshortcuts";
 import { useInboxActivity, useInboxEnvironment, useInboxActions } from "./InboxContext";
 import { useRowStatusRuns } from "./useLifecycle";
 import { projectIconUrl as iconUrl } from "./project-icons";
+import type { ChildrenByParent } from "./useChildThreadTrees";
 
 /**
  * A parked, snoozed, or settled thread: one line instead of a card, with its
@@ -32,6 +33,7 @@ export const SlimRow = memo(function SlimRow({
   wakeAt,
   now,
   childrenExpanded,
+  childTree,
 }: {
   thread: PluginSidebarThread;
   isActive: boolean;
@@ -40,19 +42,19 @@ export const SlimRow = memo(function SlimRow({
   wakeAt: number | null;
   now: number;
   childrenExpanded: boolean;
+  childTree: ChildrenByParent;
 }) {
-  const { projectNameById, projectIconRevision, snoozePresets, lifecycle, childrenByParentId } = useInboxEnvironment();
+  const { projectNameById, projectIconRevision, snoozePresets, lifecycle } = useInboxEnvironment();
   const { onNavigate, parkThread, settleThread, snoozeThread, toggleChildExpansion } = useInboxActions();
   const { activeThreadId } = useInboxActivity();
-  const childThreads = childrenByParentId.get(thread.id) ?? [];
+  const childThreads = childTree.get(thread.id) ?? [];
   const childListId = useId();
   const isWorking = useWorkingForDisplay();
   // Shelved rows stay one line: children show only when expanded, or on the
   // way to the open thread, never because one needs attention.
   const showChildren =
     childThreads.length > 0 &&
-    (childrenExpanded ||
-      collapsedChildThreads(childThreads, childrenByParentId, activeThreadId, false, isWorking).length > 0);
+    (childrenExpanded || collapsedChildThreads(childThreads, childTree, activeThreadId, false, isWorking).length > 0);
   // Another plugin's running status keeps the thread where it is.
   const canShelve = !useRowStatusRuns(thread.id);
   const projectName = projectNameById.get(thread.projectId) ?? null;
@@ -107,7 +109,7 @@ export const SlimRow = memo(function SlimRow({
                 <span className="pointer-events-none relative flex shrink-0 items-center">
                   <ChildThreadBadge
                     threads={childThreads}
-                    childrenByParent={childrenByParentId}
+                    childrenByParent={childTree}
                     expanded={childrenExpanded}
                     controls={childListId}
                     onToggle={() => toggleChildExpansion(thread.id)}
@@ -171,6 +173,7 @@ export const SlimRow = memo(function SlimRow({
           <ChildThreadList
             id={childListId}
             threads={childThreads}
+            childrenByParent={childTree}
             expanded={childrenExpanded}
             showRunningChildrenWhenCollapsed={false}
             parentProjectId={thread.projectId}

@@ -20,7 +20,19 @@ export function sideChatTitle(row: Pick<SideChatRow, "id" | "title" | "titleFall
   return `${SIDE_CHAT_PREFIX}${name}`;
 }
 
+// Keyed by bb's cached row, so an unchanged side chat stays the same thread
+// object across thread updates, as bb's own threads do.
+const threadByRow = new WeakMap<SideChatRow, PluginSidebarThread>();
+
 function sideChatThread(row: SideChatRow): PluginSidebarThread {
+  const known = threadByRow.get(row);
+  if (known) return known;
+  const thread = buildSideChatThread(row);
+  threadByRow.set(row, thread);
+  return thread;
+}
+
+function buildSideChatThread(row: SideChatRow): PluginSidebarThread {
   const title = sideChatTitle(row);
   const status = row.status as PluginSidebarThread["status"];
   return {
