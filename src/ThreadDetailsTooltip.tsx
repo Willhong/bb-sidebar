@@ -20,6 +20,10 @@ import { cn } from "./lib/utils";
 import { useLimitActions, useThreadLimit, useThreadRetry } from "./RateLimits";
 import { limitDescription, limitStatus, limitTime, retryLabel } from "./rate-limit-labels";
 
+/**
+ * Every row has one of these, nearly all of them closed. Only what must run
+ * while the card is closed belongs here; the rest goes in ThreadDetails.
+ */
 export function ThreadDetailsTooltip({
   thread,
   disabled,
@@ -32,58 +36,12 @@ export function ThreadDetailsTooltip({
   isOpen?: boolean;
   children: ReactElement;
 }) {
-  const { providers } = useProviders();
-  const provider = providers.find((entry) => entry.id === thread.providerId);
-  const { projects, threads } = useSidebarThreads();
-  const { call } = useRpc<typeof bbSidebarRpcContract>();
   const [iconRevision, setIconRevision] = useState(0);
   useRealtime(PROJECT_ICONS_CHANNEL, () => {
     setIconRevision((revision) => revision + 1);
   });
   const [open, setOpen] = useState(false);
-  const [subthreadsExpanded, setSubthreadsExpanded] = useState(false);
-  const subthreadsId = useId();
-  const [execution, setExecution] = useState<{
-    model: string;
-    modelDisplayName?: string;
-    reasoningLabel?: string;
-    reasoningLevel: string;
-  }>({ model: "Loading…", reasoningLevel: "" });
   const visible = open && !disabled;
-  const modelLabel = execution.modelDisplayName || execution.model;
-  // Labels come from bb: the model's catalog entry, then the provider's levels.
-  const effortLabel =
-    execution.reasoningLabel ||
-    provider?.reasoningLevels?.find((level) => level.id === execution.reasoningLevel)?.label ||
-    execution.reasoningLevel;
-  const modelIncludesReasoning = [execution.reasoningLevel, effortLabel].some(
-    (label) =>
-      label &&
-      (modelLabel.toLowerCase().endsWith(` ${label.toLowerCase()}`) ||
-        modelLabel.toLowerCase().endsWith(` (${label.toLowerCase()})`)),
-  );
-  const reasoningLabel = modelIncludesReasoning ? "" : effortLabel;
-  const executionLabel = [modelLabel, reasoningLabel].filter(Boolean).join(" ");
-
-  useEffect(() => {
-    setSubthreadsExpanded(false);
-    if (!visible) return;
-    let cancelled = false;
-    setExecution({ model: "Loading…", reasoningLevel: "" });
-    void call("getThreadExecutionDetails", { threadId: thread.id }).then(
-      (details) => {
-        if (!cancelled) {
-          setExecution(details ?? { model: "Not set", reasoningLevel: "" });
-        }
-      },
-      () => {
-        if (!cancelled) setExecution({ model: "Unavailable", reasoningLevel: "" });
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [call, thread.id, visible]);
 
   // A settled thread is skipped by the recurring lookups, so looking at it
   // asks once. Keyed on the open state alone: a context update mid-open must
@@ -105,6 +63,76 @@ export function ThreadDetailsTooltip({
   useEffect(() => lookUp(visible), [lookUp, visible]);
   useEffect(() => lookUp(isOpen), [lookUp, isOpen]);
 
+  return (
+    <ThreadHoverCard
+      content={<ThreadDetails thread={thread} iconRevision={iconRevision} onClose={() => setOpen(false)} />}
+      open={visible}
+      onOpenChange={setOpen}
+    >
+      {children}
+    </ThreadHoverCard>
+  );
+}
+
+/**
+ * The card's contents, mounted only while it is open: a closed card must not
+ * read the thread list, which bb rebuilds in full for each reader.
+ */
+function ThreadDetails({
+  thread,
+  iconRevision,
+  onClose,
+}: {
+  thread: PluginSidebarThread;
+  iconRevision: number;
+  onClose: () => void;
+}) {
+  const { providers } = useProviders();
+  const provider = providers.find((entry) => entry.id === thread.providerId);
+  const { projects, threads } = useSidebarThreads();
+  const { call } = useRpc<typeof bbSidebarRpcContract>();
+  const [subthreadsExpanded, setSubthreadsExpanded] = useState(false);
+  const subthreadsId = useId();
+  const [execution, setExecution] = useState<{
+    model: string;
+    modelDisplayName?: string;
+    reasoningLabel?: string;
+    reasoningLevel: string;
+  }>({ model: "Loading…", reasoningLevel: "" });
+  const modelLabel = execution.modelDisplayName || execution.model;
+  // Labels come from bb: the model's catalog entry, then the provider's levels.
+  const effortLabel =
+    execution.reasoningLabel ||
+    provider?.reasoningLevels?.find((level) => level.id === execution.reasoningLevel)?.label ||
+    execution.reasoningLevel;
+  const modelIncludesReasoning = [execution.reasoningLevel, effortLabel].some(
+    (label) =>
+      label &&
+      (modelLabel.toLowerCase().endsWith(` ${label.toLowerCase()}`) ||
+        modelLabel.toLowerCase().endsWith(` (${label.toLowerCase()})`)),
+  );
+  const reasoningLabel = modelIncludesReasoning ? "" : effortLabel;
+  const executionLabel = [modelLabel, reasoningLabel].filter(Boolean).join(" ");
+
+  useEffect(() => {
+    setSubthreadsExpanded(false);
+    let cancelled = false;
+    setExecution({ model: "Loading…", reasoningLevel: "" });
+    void call("getThreadExecutionDetails", { threadId: thread.id }).then(
+      (details) => {
+        if (!cancelled) {
+          setExecution(details ?? { model: "Not set", reasoningLevel: "" });
+        }
+      },
+      () => {
+        if (!cancelled) setExecution({ model: "Unavailable", reasoningLevel: "" });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [call, thread.id]);
+
   const { sort: childSort } = useChildThreadDisplay();
   const status = useCardStatus(thread);
   const rowStatus = useThreadRowStatus(thread);
@@ -112,14 +140,12 @@ export function ThreadDetailsTooltip({
   const project = projects.find((entry) => entry.id === thread.projectId);
   const isWorktree = thread.environment?.isWorktree === true;
   const inboxChildren = useInboxChildrenByParent();
-  const subthreads = !visible
-    ? []
-    : inboxChildren
-      ? (inboxChildren.get(thread.id) ?? [])
-      : threads
-          .filter((child) => !child.isArchived && child.parentThreadId === thread.id && child.id !== thread.id)
-          .sort(compareChildThreads(childSort));
-  const label = (
+  const subthreads = inboxChildren
+    ? (inboxChildren.get(thread.id) ?? [])
+    : threads
+        .filter((child) => !child.isArchived && child.parentThreadId === thread.id && child.id !== thread.id)
+        .sort(compareChildThreads(childSort));
+  return (
     <div className="flex flex-col gap-2">
       <div className="line-clamp-2 break-words text-xs font-semibold leading-4 text-popover-foreground">
         {threadDisplayTitle(thread)}
@@ -218,7 +244,7 @@ export function ThreadDetailsTooltip({
               >
                 {subthreads.map((child) => (
                   <li key={child.id} className="min-w-0 pl-5">
-                    <SubthreadRow thread={child} onOpen={() => setOpen(false)} />
+                    <SubthreadRow thread={child} onOpen={onClose} />
                   </li>
                 ))}
               </ul>
@@ -229,12 +255,6 @@ export function ThreadDetailsTooltip({
         <OpenPortDetails thread={thread} />
       </div>
     </div>
-  );
-
-  return (
-    <ThreadHoverCard content={label} open={visible} onOpenChange={setOpen}>
-      {children}
-    </ThreadHoverCard>
   );
 }
 

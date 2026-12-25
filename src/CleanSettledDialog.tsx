@@ -10,11 +10,34 @@ import { useSidebarThreads } from "./bb-sdk";
 import { resolveThreadTitlesIn, threadDisplayTitle } from "./inbox";
 import { announcePortsClosed } from "./OpenPorts";
 
-export function CleanSettledDialog({ threadIds, onNavigate }: { threadIds: string[]; onNavigate: () => void }) {
+type CleanSettledDialogProps = { threadIds: string[]; onNavigate: () => void };
+
+export function CleanSettledDialog(props: CleanSettledDialogProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Close terminals and ports of settled threads"
+        title="Close terminals and ports of settled threads (threads stay in Settled)"
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(true);
+        }}
+        className="absolute bottom-1 right-[1.875rem] z-10 flex size-4 items-center justify-center rounded text-muted-foreground/40 hover:bg-sidebar-accent hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <Icon name="Clean" className="size-3" aria-hidden />
+      </button>
+      {open ? <OpenCleanSettledDialog {...props} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+/** Mounted only while open: it reads the thread list, which bb rebuilds in full for each reader. */
+function OpenCleanSettledDialog({ threadIds, onNavigate, onClose }: CleanSettledDialogProps & { onClose: () => void }) {
   const rpc = useRpc<typeof bbSidebarRpcContract>();
   const navigate = useBbNavigate();
   const portalScope = usePortalScopeProps();
-  const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<SettledCleanupPreview | null>(null);
   const [result, setResult] = useState<SettledCleanupResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -27,7 +50,6 @@ export function CleanSettledDialog({ threadIds, onNavigate }: { threadIds: strin
   const titleById = useMemo(() => new Map(threads.map((thread) => [thread.id, threadDisplayTitle(thread)])), [threads]);
 
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     setPreview(null);
     setResult(null);
@@ -49,7 +71,7 @@ export function CleanSettledDialog({ threadIds, onNavigate }: { threadIds: strin
     return () => {
       cancelled = true;
     };
-  }, [open, rpc, refreshKey]);
+  }, [rpc, refreshKey]);
 
   const clean = async () => {
     if (!preview || busy) return;
@@ -96,24 +118,12 @@ export function CleanSettledDialog({ threadIds, onNavigate }: { threadIds: strin
 
   return (
     <Dialog.Root
-      open={open}
+      open
       onOpenChange={(next) => {
-        if (!next && busy && result === null) return;
-        setOpen(next);
+        if (next || (busy && result === null)) return;
+        onClose();
       }}
     >
-      <button
-        type="button"
-        aria-label="Close terminals and ports of settled threads"
-        title="Close terminals and ports of settled threads (threads stay in Settled)"
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen(true);
-        }}
-        className="absolute bottom-1 right-[1.875rem] z-10 flex size-4 items-center justify-center rounded text-muted-foreground/40 hover:bg-sidebar-accent hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <Icon name="Clean" className="size-3" aria-hidden />
-      </button>
       <Dialog.Portal>
         <Dialog.Overlay {...portalScope} className="fixed inset-0 z-50 bg-black/40" />
         <Dialog.Content
@@ -144,7 +154,7 @@ export function CleanSettledDialog({ threadIds, onNavigate }: { threadIds: strin
                             if (busy) return;
                             navigate.toThread(thread.threadId);
                             onNavigate();
-                            setOpen(false);
+                            onClose();
                           }}
                           className="ml-2 rounded border border-border px-1.5 py-0.5 text-[11px] font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
                         >

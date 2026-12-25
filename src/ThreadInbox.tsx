@@ -24,7 +24,9 @@ import type { ThreadReorderControls } from "./ThreadCard";
 import { InboxProvider, useInboxContextValues } from "./InboxContext";
 import { RateLimitsProvider } from "./RateLimits";
 import { createInboxThreadRenderer } from "./InboxThreadRenderer";
-import { childThreadsByParent, collapsedChildThreads } from "./ChildThreadList";
+import { collapsedChildThreads } from "./ChildThreadList";
+import { useReusedProjects } from "./useReused";
+import { useChildThreadTrees } from "./useChildThreadTrees";
 import { useChildThreadDisplayValue } from "./ChildThreadDisplay";
 import { useLifecycle } from "./useLifecycle";
 import { useLifecycleRows, type LifecycleRows } from "./useLifecycleRows";
@@ -54,8 +56,6 @@ import { usePersistedPreference } from "./lib/use-persisted-preference";
 import { childExpansionCodec, shelfExpansionCodec } from "./lib/inbox-preference-codecs";
 const SETTLED_INITIAL_LIMIT = 10;
 const LIFECYCLE_LOADING_THRESHOLD = 50;
-
-type ActiveShelfKind = "pinned" | "inbox";
 
 /**
  * The sidebar's scrolling list. Manual order is durable; optional views sort
@@ -92,7 +92,8 @@ function ThreadInboxContent({
   lifecycleRows: LifecycleRows;
   portScope: PortScanScope;
 }) {
-  const { status, projects } = snapshot;
+  const { status } = snapshot;
+  const projects = useReusedProjects(snapshot.projects);
   const waitingForLifecycle =
     status === "ready" &&
     !lifecycleRows.loaded &&
@@ -135,10 +136,8 @@ function ThreadInboxContent({
   const [renamingShelfLocks, setRenamingShelfLocks] = useRenamingShelfLocks(threads, lifecycle);
   const providerById = useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers]);
   const childDisplay = useChildThreadDisplayValue(sidebarSettings, providerById);
-  const childrenByParentId = useMemo(
-    () => childThreadsByParent(threads, childDisplay.sort),
-    [threads, childDisplay.sort],
-  );
+  const childTrees = useChildThreadTrees(threads, childDisplay.sort);
+  const { childrenByParentId } = childTrees;
   useEffect(() => {
     setExpandedChildParentIds((current) => {
       const next = new Set([...current].filter((threadId) => childrenByParentId.has(threadId)));
@@ -433,7 +432,6 @@ function ThreadInboxContent({
     sidebarSettings,
     snoozePresets,
     lifecycle,
-    childrenByParentId,
     activeThreadId,
     now,
     onNavigate,
@@ -453,6 +451,7 @@ function ThreadInboxContent({
   const renderActiveThread = createInboxThreadRenderer({
     wokeThreadIds,
     expandedChildParentIds,
+    childTreeFor: childTrees.childTreeFor,
     threadReorderControls,
     activeSortMode,
   });
@@ -460,6 +459,7 @@ function ThreadInboxContent({
   return (
     <InboxProvider
       value={inboxContext}
+      childTrees={childTrees}
       listAnimationController={listAnimationController}
       workingSince={workingSince}
       childDisplay={childDisplay}

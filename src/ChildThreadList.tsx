@@ -1,5 +1,5 @@
 import { useInboxChildList, type InboxChildListInputs } from "./InboxContext";
-import { useSidebarThreadSplit, useSidebarThreads } from "./bb-sdk";
+import { useSidebarThreadSplit } from "./bb-sdk";
 import { useId, useState, type ReactNode } from "react";
 import { useRealtime, type PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { Icon } from "./components/Icon";
@@ -178,6 +178,8 @@ export function ChildThreadBadge({
 
 type ChildThreadListProps = {
   threads: readonly PluginSidebarThread[];
+  /** The children of every thread under `threads`. */
+  childrenByParent: ReadonlyMap<string, readonly PluginSidebarThread[]>;
   id?: string;
   surface?: "header" | "sidebar";
   /** When false, only children on the path to the active descendant show. */
@@ -216,6 +218,7 @@ export function ChildThreadList(props: ChildThreadListProps) {
 
 function ChildThreadRows({
   childrenByParent,
+  projectNameById,
   now,
   id,
   surface = "sidebar",
@@ -230,7 +233,6 @@ function ChildThreadRows({
   isWorking: ThreadWorking;
 }) {
   const disclosureId = useId();
-  const { projects } = useSidebarThreads();
   const [expandedDescendantParentIds, setExpandedDescendantParentIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const toggleDescendants = (threadId: string) => {
@@ -277,7 +279,7 @@ function ChildThreadRows({
         siblingParentProjectId != null && child.projectId !== siblingParentProjectId
           ? {
               id: child.projectId,
-              name: projects.find((project) => project.id === child.projectId)?.name ?? null,
+              name: projectNameById.get(child.projectId) ?? null,
             }
           : undefined;
       return (

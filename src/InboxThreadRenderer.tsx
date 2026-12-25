@@ -4,6 +4,7 @@ import { memo, useCallback } from "react";
 import { useInboxEnvironment, useInboxActions, useInboxActivity } from "./InboxContext";
 import { sortsActiveByTime, type ActiveSortMode } from "./inbox-layout";
 import { DEFAULT_SIDEBAR_SETTINGS } from "./sidebar-settings";
+import type { ChildrenByParent, ChildThreadTrees } from "./useChildThreadTrees";
 
 type ActiveShelfKind = "pinned" | "inbox";
 
@@ -33,6 +34,7 @@ const InboxThread = memo(function InboxThread({
   showChildAttention,
   isWoke,
   childrenExpanded,
+  childTree,
   threadReorderControls,
   activeSortMode,
 }: {
@@ -46,10 +48,11 @@ const InboxThread = memo(function InboxThread({
   showChildAttention: boolean;
   isWoke: boolean;
   childrenExpanded: boolean;
+  childTree: ChildrenByParent;
   threadReorderControls: ReorderControls;
   activeSortMode: ActiveSortMode;
 }) {
-  const { sidebarSettings, lifecycle, childrenByParentId } = useInboxEnvironment();
+  const { sidebarSettings, lifecycle } = useInboxEnvironment();
   const { activeThreadId } = useInboxActivity();
   const { setRenamingShelfLocks } = useInboxActions();
   const settings = sidebarSettings ?? DEFAULT_SIDEBAR_SETTINGS;
@@ -74,7 +77,8 @@ const InboxThread = memo(function InboxThread({
       isWoke={isWoke}
       canPark={lifecycle.canPark(thread)}
       onRenamingChange={onRenamingChange}
-      childThreads={childrenByParentId.get(thread.id) ?? NO_CHILDREN}
+      childThreads={childTree.get(thread.id) ?? NO_CHILDREN}
+      childrenByParent={childTree}
       childrenExpanded={childrenExpanded}
       showRunningChildrenWhenCollapsed={showChildAttention && settings.showRunningChildrenWhenCollapsed}
       reorder={
@@ -97,11 +101,13 @@ const InboxThread = memo(function InboxThread({
 export function createInboxThreadRenderer({
   wokeThreadIds,
   expandedChildParentIds,
+  childTreeFor,
   threadReorderControls,
   activeSortMode,
 }: {
   wokeThreadIds: ReadonlySet<string>;
   expandedChildParentIds: ReadonlySet<string>;
+  childTreeFor: ChildThreadTrees["childTreeFor"];
   threadReorderControls: ReorderControls;
   activeSortMode: ActiveSortMode;
 }) {
@@ -129,6 +135,7 @@ export function createInboxThreadRenderer({
       showChildAttention={showChildAttention}
       isWoke={wokeThreadIds.has(thread.id)}
       childrenExpanded={expandedChildParentIds.has(thread.id)}
+      childTree={childTreeFor(thread.id)}
       threadReorderControls={threadReorderControls}
       activeSortMode={activeSortMode}
     />

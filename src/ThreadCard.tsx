@@ -56,6 +56,7 @@ export function ThreadCard({
   isWoke,
   canPark,
   childThreads,
+  childrenByParent,
   childrenExpanded,
   showRunningChildrenWhenCollapsed,
   reorder,
@@ -74,6 +75,8 @@ export function ThreadCard({
   /** False while the thread is working or blocked on the user. */
   canPark: boolean;
   childThreads: readonly PluginSidebarThread[];
+  /** The children of every thread under this one. */
+  childrenByParent: ReadonlyMap<string, readonly PluginSidebarThread[]>;
   childrenExpanded: boolean;
   showRunningChildrenWhenCollapsed: boolean;
   reorder?: ThreadReorderControls;
@@ -84,13 +87,7 @@ export function ThreadCard({
   onRenamingChange?: (editing: boolean) => void;
 }) {
   const limit = useStatusLimit(thread);
-  const {
-    providerById,
-    projectNameById,
-    projectIconRevision,
-    snoozePresets,
-    childrenByParentId: childrenByParent,
-  } = useInboxEnvironment();
+  const { providerById, projectNameById, projectIconRevision, snoozePresets } = useInboxEnvironment();
   const { onNavigate, parkThread, startSettleSweep, snoozeThread, acknowledgeWake, toggleChildExpansion } =
     useInboxActions();
   const { now, settlingThreadIds } = useInboxActivity();
@@ -459,6 +456,7 @@ export function ThreadCard({
             <ChildThreadList
               id={childListId}
               threads={childThreads}
+              childrenByParent={childrenByParent}
               expanded={childrenExpanded}
               showRunningChildrenWhenCollapsed={showChildrenWhenCollapsed}
               parentProjectId={thread.projectId}
