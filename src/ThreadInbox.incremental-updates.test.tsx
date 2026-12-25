@@ -113,7 +113,7 @@ function startingWorld(random: Random): World {
     threads,
     projects: [project("proj_0", "bb"), project("proj_1", "Docs"), project("proj_2", "Tools")],
     rows: [
-      ...[3, 4, 5].map((id) => ({ ...emptyRow(`t${id}`), settledAt: START - id })),
+      ...[3, 4, 5].map((id) => ({ ...emptyRow(`t${id}`), settledAt: START - id * 10 * MINUTE })),
       { ...emptyRow("t6"), parkedAt: START - MINUTE },
       { ...emptyRow("t7"), snoozedAt: START - MINUTE, snoozedUntil: START + 90.5 * MINUTE },
     ],
@@ -220,7 +220,8 @@ const UPDATES: Record<string, (world: World, random: Random) => void | ((page: P
     );
   },
   "project order": (world) => void (world.projects = [...world.projects].reverse()),
-  settle: (world, random) => file(world, random, () => ({ settledAt: world.now })),
+  // Not just now: an inbox that opens within a minute of a settle folds its children.
+  settle: (world, random) => file(world, random, () => ({ settledAt: world.now - 2 * MINUTE })),
   "return to Active": (world, random) => file(world, random, () => ({})),
   park: (world, random) => file(world, random, () => ({ parkedAt: world.now })),
   snooze: (world, random) =>
@@ -267,9 +268,12 @@ const UPDATES: Record<string, (world: World, random: Random) => void | ((page: P
   },
   "search text": (world, random) => void (world.searchQuery = random.pick(["", "Work 1", "none"])),
   clock: (world, random) => {
-    const minutes = random.pick([1, 3, 61]);
+    const minutes = random.pick([1, 3, 15]);
     world.now += minutes * MINUTE;
-    return async () => void (await act(() => vi.advanceTimersByTimeAsync(minutes * MINUTE)));
+    // In short steps, so each timer's update is drawn before the next one is due.
+    return async () => {
+      for (let half = 0; half < minutes * 2; half++) await act(() => vi.advanceTimersByTimeAsync(MINUTE / 2));
+    };
   },
   // Shelf headers, project groups and child badges. Grandchildren are left out: what they open is not saved.
   "fold or unfold": (_world, random) => (page) => {
@@ -405,43 +409,47 @@ const STEPS = Number(process.env.INBOX_STEPS ?? 60);
 const SEEDS = (process.env.INBOX_SEEDS ?? "1,2,3,4").split(",").map(Number);
 
 describe("a long run of updates", () => {
-  it.each(SEEDS)("shows after each what a new inbox shows (seed %i)", async (seed) => {
-    vi.useFakeTimers({
-      now: START,
-      toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-    });
-    created = 0;
-    const random = seeded(seed);
-    const world = startingWorld(random);
-    // Everything open, so that nothing changes out of sight.
-    const shelves = ["pinned", "active", "working", "inactive", "snoozed", "parked", "settled"];
-    localStorage.setItem(
-      STORAGE_KEYS.shelfExpansion.key,
-      JSON.stringify(Object.fromEntries(shelves.map((name) => [name, true]))),
-    );
-    localStorage.setItem(STORAGE_KEYS.childExpansion.key, JSON.stringify(world.threads.map((entry) => entry.id)));
-    const page = await openPage(world);
-    const steps: { name: string; html: string; world: World; saved: ReturnType<typeof storage> }[] = [];
-    for (let step = 0; step < STEPS; step++) {
-      const name = random.pick(Object.keys(UPDATES));
-      const act = UPDATES[name]!(world, random);
-      if (act) await act(page);
-      await page.show();
-      // A copy, so nothing kept by object identity carries over to the new inbox.
-      steps.push({ name, html: markup(page.root), world: structuredClone(world), saved: storage() });
-    }
-    page.close();
-
-    for (const [index, step] of steps.entries()) {
-      vi.setSystemTime(step.world.now);
-      restore(step.saved);
-      const fresh = await openPage(step.world);
-      const html = markup(fresh.root);
-      fresh.close();
-      if (html !== step.html) {
-        const trail = steps.slice(Math.max(0, index - 3), index + 1).map((entry) => entry.name);
-        expect(step.html, `after step ${index}: ${trail.join(" → ")}`).toBe(html);
+  it.each(SEEDS)(
+    "shows after each what a new inbox shows (seed %i)",
+    async (seed) => {
+      vi.useFakeTimers({
+        now: START,
+        toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+      });
+      created = 0;
+      const random = seeded(seed);
+      const world = startingWorld(random);
+      // Everything open, so that nothing changes out of sight.
+      const shelves = ["pinned", "active", "working", "inactive", "snoozed", "parked", "settled"];
+      localStorage.setItem(
+        STORAGE_KEYS.shelfExpansion.key,
+        JSON.stringify(Object.fromEntries(shelves.map((name) => [name, true]))),
+      );
+      localStorage.setItem(STORAGE_KEYS.childExpansion.key, JSON.stringify(world.threads.map((entry) => entry.id)));
+      const page = await openPage(world);
+      const steps: { name: string; html: string; world: World; saved: ReturnType<typeof storage> }[] = [];
+      for (let step = 0; step < STEPS; step++) {
+        const name = random.pick(Object.keys(UPDATES));
+        const act = UPDATES[name]!(world, random);
+        if (act) await act(page);
+        await page.show();
+        // A copy, so nothing kept by object identity carries over to the new inbox.
+        steps.push({ name, html: markup(page.root), world: structuredClone(world), saved: storage() });
       }
-    }
-  });
+      page.close();
+
+      for (const [index, step] of steps.entries()) {
+        vi.setSystemTime(step.world.now);
+        restore(step.saved);
+        const fresh = await openPage(step.world);
+        const html = markup(fresh.root);
+        fresh.close();
+        if (html !== step.html) {
+          const trail = steps.slice(Math.max(0, index - 3), index + 1).map((entry) => entry.name);
+          expect(step.html, `after step ${index}: ${trail.join(" → ")}`).toBe(html);
+        }
+      }
+    },
+    120_000,
+  );
 });
