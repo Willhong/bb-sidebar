@@ -452,6 +452,31 @@ describe("sidebar port discovery", () => {
     }
   });
 
+  it("stops asking a host whose platform cannot be scanned", async () => {
+    const scan = vi.fn(async () => ({ ports: [], unsupported: true }));
+    const { bb, harness } = createFakePluginHost({
+      experimental_callHostRpc: scan,
+      sdk: {
+        environments: {
+          list: async () => [{ id: "env_a", status: "ready", path: "C:\\work", hostId: "host_a" }] as Environment[],
+        },
+      },
+    });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    try {
+      const discover = createPortDiscovery(bb);
+      for (const at of [0, 400_000, 4_000_000]) {
+        clock.mockReturnValue(at);
+        discover.invalidate();
+        expect(await discover({ environmentIds: ["env_a"] })).toEqual({ groups: [] });
+      }
+      expect(scan).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+      await harness.lifecycle.dispose();
+    }
+  });
+
   it("keeps a failed host's backoff through scans of other hosts", async () => {
     const scan = vi.fn(async ({ hostId }: { hostId: string }) => {
       if (hostId === "host_a") throw new Error("Host offline");
