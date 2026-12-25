@@ -17,9 +17,8 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
   const controller = new AbortController();
   bb.onDispose(() => controller.abort());
   const locks = new Map<string, Promise<unknown>>();
-  const limitCache = new Map<string, { value: ThreadRecoveryState | null; at: number; generation: number }>();
+  const limitCache = new Map<string, { value: ThreadRecoveryState | null; at: number }>();
   const pendingReads = new Map<string, Promise<ThreadRecoveryState | null>>();
-  const threadGenerations = new Map<string, number>();
   const hostTimeZones = new Map<string, { timeZone: string | null; at: number }>();
   const pendingTimeZones = new Map<string, Promise<string | null>>();
   const changed = () => bb.realtime.publish(RATE_LIMITS_CHANNEL, {});
@@ -65,9 +64,8 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
   bb.events.on("thread.failed", ({ thread }) => keepWaitingOnContinue(thread.id));
 
   function invalidateThread(threadId: string) {
-    threadGenerations.set(threadId, (threadGenerations.get(threadId) ?? 0) + 1);
     limitCache.delete(threadId);
-    if (!pendingReads.delete(threadId)) threadGenerations.delete(threadId);
+    pendingReads.delete(threadId);
   }
 
   function readCached(threadId: string): Promise<ThreadRecoveryState | null> {
@@ -77,24 +75,19 @@ export function createServerRateLimits({ bb }: ServerContext, lifecycle: ReturnT
     if (existing) return existing;
 
     limitCache.delete(threadId);
-    const generation = threadGenerations.get(threadId) ?? 0;
     const pending = read(threadId)
       .then((value) => {
-        // An invalidated read must never write over a newer read, even if its generation was reclaimed.
-        if (pendingReads.get(threadId) !== pending || (threadGenerations.get(threadId) ?? 0) !== generation) {
-          return value;
-        }
-        limitCache.set(threadId, { value, at: Date.now(), generation });
+        // An invalidated read must never write over a newer read.
+        if (pendingReads.get(threadId) !== pending) return value;
+        limitCache.set(threadId, { value, at: Date.now() });
         if (limitCache.size > MAX_LIMIT_CACHE_ENTRIES) {
           const oldest = limitCache.keys().next().value!;
           limitCache.delete(oldest);
-          threadGenerations.delete(oldest);
         }
         return value;
       })
       .finally(() => {
         if (pendingReads.get(threadId) === pending) pendingReads.delete(threadId);
-        if (!pendingReads.has(threadId) && !limitCache.has(threadId)) threadGenerations.delete(threadId);
       });
     pendingReads.set(threadId, pending);
     return pending;

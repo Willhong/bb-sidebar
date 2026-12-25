@@ -38,9 +38,6 @@ function isForkDatabase(db: Database): boolean {
 export function rewindForkMigrations(db: Database): void {
   if (!isForkDatabase(db)) return;
   db.transaction(() => {
-    const columns = new Set(
-      (db.prepare("PRAGMA table_info(sidebar_settings)").all() as { name: string }[]).map((column) => column.name),
-    );
     const row = db.prepare("SELECT active_sort_mode, hide_working_threads FROM sidebar_settings WHERE id = 1").get() as
       | { active_sort_mode: string; hide_working_threads: number }
       | undefined;
@@ -52,9 +49,7 @@ export function rewindForkMigrations(db: Database): void {
         row.hide_working_threads,
       );
     }
-    for (const column of FORK_COLUMNS) {
-      if (columns.has(column)) db.exec(`ALTER TABLE sidebar_settings DROP COLUMN ${column}`);
-    }
+    for (const column of FORK_COLUMNS) db.exec(`ALTER TABLE sidebar_settings DROP COLUMN ${column}`);
     db.exec("DELETE FROM _bb_migrations WHERE id >= 9");
   })();
 }

@@ -358,11 +358,7 @@ export function createServerPolicy(
   };
 
   const evaluatePoliciesForClient = (): Promise<string[]> => {
-    if (
-      policyEvaluation === null &&
-      lastCompletedPolicyAt &&
-      Date.now() - lastCompletedPolicyAt < CLIENT_POLICY_COOLDOWN_MS
-    ) {
+    if (policyEvaluation === null && Date.now() - lastCompletedPolicyAt < CLIENT_POLICY_COOLDOWN_MS) {
       return Promise.resolve([]);
     }
     const run = policyEvaluation ?? evaluatePolicies();
