@@ -21,8 +21,10 @@ describe("release lifecycle safety", () => {
       projectsWith(threads.filter((t) => t.visibility === "visible")),
     );
     harness.inspection.sdk.stub("threads.list", async (args: Parameters<BbPluginApi["sdk"]["threads"]["list"]>[0]) => {
-      const { offset = 0, limit = 100, threadIds } = args ?? {};
-      const matching = threadIds ? threads.filter((t) => threadIds.includes(t.id)) : threads;
+      const { offset = 0, limit = 100, threadIds, parentThreadId } = args ?? {};
+      const matching = threads.filter(
+        (t) => (!threadIds || threadIds.includes(t.id)) && (!parentThreadId || t.parentThreadId === parentThreadId),
+      );
       return matching.slice(offset, offset + limit);
     });
     harness.inspection.sdk.stub("threads.get", async ({ threadId }) =>
