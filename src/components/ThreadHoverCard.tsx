@@ -110,7 +110,9 @@ export function ThreadHoverCard({
           anchor.current = event.currentTarget;
           clearTimer();
           if (restoreFocus.current || pointerDown.current) return;
-          onOpenChange(true);
+          // Focus also follows a row to its new shelf. After a mouse settle that
+          // is not a request to see the card, and no pointer is there to close it.
+          if (event.currentTarget.matches(":focus-visible")) onOpenChange(true);
         }}
         onKeyDown={(event) => {
           if (event.key === "Tab" && !event.shiftKey && open) {
