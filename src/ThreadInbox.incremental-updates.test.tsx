@@ -405,6 +405,8 @@ function restore(saved: ReturnType<typeof storage>) {
 }
 
 // For a longer run: INBOX_STEPS=150 INBOX_SEEDS=11,12,13 npx vitest run src/ThreadInbox.incremental-updates.test.tsx
+// It can stop at one known difference: a new inbox forgets that a card was open when all
+// its children are side chats, which load after the thread list.
 const STEPS = Number(process.env.INBOX_STEPS ?? 60);
 const SEEDS = (process.env.INBOX_SEEDS ?? "1,2,3,4").split(",").map(Number);
 
