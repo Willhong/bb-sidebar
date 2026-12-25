@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- **The hover card no longer stays open after you settle a thread with the mouse.** Settling from the row's button or right-click menu moved keyboard focus to the thread's new row on the Settled shelf, and that focus opened its hover card until you moved the pointer. Focus that follows a mouse press no longer opens a card. Moving through rows with the keyboard still does, and focus still follows the thread.
 - **Long thread lists no longer stall the app on every update.** Whenever any thread changed, even one on a closed shelf, every row's closed hover card had bb rebuild the full thread list, and every card was drawn again. With thousands of threads that held up typing and scrolling for a moment each time. The sidebar now reads the list once per update and draws only the rows whose thread, or a thread under it, changed. A hover card reads the list while it is open. Nothing looks different.
 
 ## [0.3.14] - 2026-11-21
