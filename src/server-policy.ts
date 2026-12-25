@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ServerContext } from "./server-context";
 import type { createServerLifecycle, StoredLifecycleRow } from "./server-lifecycle";
+import { createPullRequestAnswers } from "./server-pull-request-answers";
 import type { createThreadPortActions } from "./thread-ports";
 import type { createServerSettings } from "./server-settings";
 import type { createServerSettleCleanup } from "./server-settle-cleanup";
@@ -36,6 +37,10 @@ const pullRequestRowSchema = z.discriminatedUnion("outcome", [
   z.object({ outcome: z.literal("unavailable") }),
 ]);
 
+// The policy never moves these, so their workspaces need no PR lookup either.
+const isHiddenRoot = (thread: { parentThreadId: string | null; visibility: string }) =>
+  thread.visibility === "hidden" && thread.parentThreadId === null;
+
 export function createServerPolicy(
   ctx: ServerContext,
   lifecycle: ReturnType<typeof createServerLifecycle>,
@@ -59,6 +64,7 @@ export function createServerPolicy(
   // failed, PR Status disabled) is not evidence that no open PR exists. Each
   // becomes `unknown`, which keeps the thread where it is.
   let pullRequestLookupFailing = false;
+  const pullRequestAnswers = createPullRequestAnswers();
   const loadPullRequests = async (environmentIds: readonly string[]) => {
     const results = new Map<string, AutoSettlePullRequest>();
     for (let start = 0; start < environmentIds.length; start += MAX_PULL_REQUEST_KEYS) {
@@ -85,9 +91,13 @@ export function createServerPolicy(
       }
       for (const environmentId of keys) {
         const row = pullRequestRowSchema.safeParse(rows[environmentId]);
-        if (!row.success || row.data.outcome === "unavailable") {
+        if (!row.success) {
+          results.set(environmentId, { outcome: "unknown" });
+        } else if (row.data.outcome === "unavailable") {
+          pullRequestAnswers.remember(environmentId, "unknown");
           results.set(environmentId, { outcome: "unknown" });
         } else if (row.data.outcome === "absent") {
+          pullRequestAnswers.remember(environmentId, "absent");
           results.set(environmentId, { outcome: "absent" });
         } else {
           results.set(environmentId, {
@@ -190,30 +200,29 @@ export function createServerPolicy(
       // Repair older trees before any decision reads their children's rows.
       const backfilled = backfillSettledChildRows(threads);
       const lifecycleByThreadId = new Map(readAll().map((row) => [row.threadId, row]));
-      const environmentIds = readsPullRequests
-        ? [
-            ...new Set(
-              threads.flatMap((thread) => {
-                const row = lifecycleByThreadId.get(thread.id) ?? null;
-                if (
-                  thread.environmentId === null ||
-                  (!rechecks(thread.id) && isAutoSettled(row)) ||
-                  !autoSettleNeedsPullRequest(row, thread)
-                ) {
-                  return [];
-                }
-                return [thread.environmentId];
-              }),
-            ),
-          ]
+      const lookupThreads = readsPullRequests
+        ? threads.filter((thread) => {
+            const row = lifecycleByThreadId.get(thread.id) ?? null;
+            return (
+              !isHiddenRoot(thread) &&
+              (rechecks(thread.id) || !isAutoSettled(row)) &&
+              autoSettleNeedsPullRequest(row, thread)
+            );
+          })
         : [];
+      // A workspace left out here has no entry in `pullRequests`, so it counts
+      // as `unknown` below and its threads stay where they are.
+      const environmentIds = pullRequestAnswers.environmentsToAsk(lookupThreads, {
+        afterDays: policySettings.afterDays,
+        now: Date.now(),
+        rechecks,
+      });
       const pullRequests = await loadPullRequests(environmentIds);
       const now = Date.now();
       const decide = (keepThreadIds: ReadonlySet<string>) => {
         unanswered = new Set();
         return threads.flatMap((thread) => {
-          if (keepThreadIds.has(thread.id) || (thread.visibility === "hidden" && thread.parentThreadId === null))
-            return [];
+          if (keepThreadIds.has(thread.id) || isHiddenRoot(thread)) return [];
           // Re-read after every lookup so a concurrent Park action wins.
           const row = readOne(thread.id);
           // Decided per thread: PR rows are keyed by environment, so a settled
@@ -344,6 +353,7 @@ export function createServerPolicy(
     lastCompletedPolicyAt = 0;
     policySettingsRevision += 1;
     fullRecheckPending = true;
+    pullRequestAnswers.clear();
     if (policyEvaluation !== null) policyEvaluationQueued = true;
   };
 
