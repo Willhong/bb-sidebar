@@ -51,6 +51,26 @@ export function createServerSettleActions(
     row.snoozedUntil === null &&
     row.snoozedAt === null;
 
+  /**
+   * The settling tree as it is now, for the check just before its rows are
+   * written. Unpinning takes time, so it needs the whole list again. Without
+   * it, only a change during the first list can matter, and reading the tree's
+   * own threads finds that in one request. bb takes at most 200 IDs per list.
+   */
+  const rereadSettleTree = async (threadId: string, ids: ReadonlySet<string>, unpinned: boolean) => {
+    if (unpinned || ids.size > 200) return loadSettleTree(threadId);
+    const threads = await ctx.bb.sdk.threads.list({
+      threadIds: [...ids],
+      archived: false,
+      includeHidden: true,
+      limit: ids.size,
+    });
+    // Copies, as in loadPolicyThreads: cleanup compares later reads with these.
+    return threads.flatMap((thread) =>
+      thread.archivedAt === null && thread.deletedAt === null ? [{ ...thread }] : [],
+    );
+  };
+
   const handlers = {
     async settle({ threadId }) {
       const allThreads = await loadPolicyThreads(true);
@@ -71,7 +91,7 @@ export function createServerSettleActions(
             await ctx.bb.sdk.threads.unpin({ threadId: thread.id });
             unpinned.push(thread);
           }
-          const currentTree = await loadSettleTree(threadId);
+          const currentTree = await rereadSettleTree(threadId, ids, unpinned.length > 0);
           const beforeById = new Map(tree.map((thread) => [thread.id, thread]));
           if (
             currentTree.length !== tree.length ||
