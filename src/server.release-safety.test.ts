@@ -6,6 +6,7 @@ import {
   projectsWith,
   terminalSession,
   loadPlugin,
+  stubThreadTrees,
   settleQuietThreads,
   deferred,
   type LifecycleListResult,
@@ -25,8 +26,9 @@ describe("release lifecycle safety", () => {
       const matching = threads.filter(
         (t) => (!threadIds || threadIds.includes(t.id)) && (!parentThreadId || t.parentThreadId === parentThreadId),
       );
-      return matching.slice(offset, offset + limit);
+      return matching.slice(offset, offset + limit).map((t) => ({ ...t }));
     });
+    stubThreadTrees(harness, () => threads);
     harness.inspection.sdk.stub("threads.get", async ({ threadId }) =>
       makeThreadResponse(threads.find((t) => t.id === threadId)!),
     );
@@ -199,10 +201,10 @@ describe("release lifecycle safety", () => {
     expect(result.rows.map((r) => r.threadId).sort()).toEqual(["grandchild", "hidden", "root"]);
   });
 
-  it("pages the full thread list 500 at a time", async () => {
+  it("pages the full thread list 500 at a time for a tree too large to look up by id", async () => {
     const threads = [
       projectThread({ id: "root" }),
-      ...Array.from({ length: 500 }, (_, i) => projectThread({ id: `other${i}` })),
+      ...Array.from({ length: 500 }, (_, i) => projectThread({ id: `child${i}`, parentThreadId: "root" })),
       projectThread({ id: "hidden", parentThreadId: "root", visibility: "hidden" }),
     ];
     const h = await host(threads);
@@ -214,7 +216,7 @@ describe("release lifecycle safety", () => {
       { archived: false, includeHidden: true, limit: 500, offset: 500 },
     ]);
     const result = (await h.behavior.callRpc("listLifecycle", {})) as LifecycleListResult;
-    expect(result.rows.map((r) => r.threadId).sort()).toEqual(["hidden", "root"]);
+    expect(result.rows.map((r) => r.threadId).sort()).toEqual(threads.map((t) => t.id).sort());
   });
 
   it.each([false, true])(

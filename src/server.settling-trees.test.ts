@@ -150,18 +150,23 @@ describe("settling thread trees", () => {
     expect(rows.find((row) => row.threadId === "hidden")?.settledOverride).toBe("settled");
   });
 
-  it("does not change shelves when Return to Active cannot load the tree", async () => {
-    const harness = await loadPlugin();
-    harness.inspection.sdk.stub("projects.list", async () => projectsWith(tree()));
-    await harness.behavior.callRpc("settle", { threadId: "parent" });
-    const before = await harness.behavior.callRpc("listLifecycle", {});
-    harness.inspection.sdk.stub("threads.list", async () => {
-      throw new Error("tree unavailable");
-    });
+  it.each(["threads.list", "threads.experimental_listDescendants", "threads.experimental_listAncestors"] as const)(
+    "does not change shelves when Return to Active cannot load the tree: %s fails",
+    async (method) => {
+      const harness = await loadPlugin();
+      harness.inspection.sdk.stub("projects.list", async () => projectsWith(tree()));
+      await harness.behavior.callRpc("settle", { threadId: "parent" });
+      const before = await harness.behavior.callRpc("listLifecycle", {});
+      harness.inspection.sdk.stub(method, async () => {
+        throw new Error("tree unavailable");
+      });
 
-    await expect(harness.behavior.callRpc("unsettle", { threadId: "grandchild" })).rejects.toThrow("tree unavailable");
-    await expect(harness.behavior.callRpc("listLifecycle", {})).resolves.toEqual(before);
-  });
+      await expect(harness.behavior.callRpc("unsettle", { threadId: "grandchild" })).rejects.toThrow(
+        "tree unavailable",
+      );
+      await expect(harness.behavior.callRpc("listLifecycle", {})).resolves.toEqual(before);
+    },
+  );
 
   it("finishes policy wakeups and runtime cleanup without ancestor lookups after writing rows", async () => {
     const harness = await loadPlugin({ getSettings: settleQuietThreads });
@@ -384,12 +389,12 @@ describe("settling thread trees", () => {
   });
 
   it.each([
-    { name: "rereads only the tree when nothing is pinned", size: 4, pinned: false, full: 2, targeted: true },
-    { name: "lists every thread again after an unpin", size: 4, pinned: true, full: 4, targeted: false },
-    { name: "lists every thread again for a large tree", size: 9, pinned: false, full: 4, targeted: false },
+    { name: "rereads only the tree when nothing is pinned", size: 4, pinned: false, full: 0, targeted: true },
+    { name: "reads the tree again after an unpin", size: 4, pinned: true, full: 2, targeted: false },
+    { name: "reads the tree again for a large tree", size: 9, pinned: false, full: 0, targeted: false },
   ])("$name", async ({ size, pinned, full, targeted }) => {
     const harness = await loadPlugin();
-    // 600 threads are two pages of 500, so one whole list is two calls.
+    // 600 threads are two pages of 500. Only a pin needs them, for the pinned order.
     const threads = Array.from({ length: 600 }, (_, index) =>
       projectThread({
         id: `thr_${index}`,
@@ -411,11 +416,11 @@ describe("settling thread trees", () => {
       .map(([args]) => args as { threadIds?: readonly string[]; parentThreadId?: string });
     expect(lists.filter((args) => !args.threadIds && !args.parentThreadId)).toHaveLength(full);
     // Runtime cleanup then looks threads up one at a time.
-    const treeIds = ["thr_0", "thr_1", "thr_2", "thr_3"];
+    const treeIds = threads.slice(0, size).map((thread) => thread.id);
     const treeReads = lists.flatMap(({ threadIds }) =>
       threadIds && threadIds.length > 1 ? [[...threadIds].sort()] : [],
     );
-    expect(treeReads).toEqual(targeted ? [treeIds] : []);
+    expect(treeReads).toEqual([treeIds, treeIds]);
     const childReads = lists.flatMap(({ parentThreadId }) => parentThreadId ?? []);
     expect(childReads.sort()).toEqual(targeted ? treeIds : []);
     const { rows } = (await harness.behavior.callRpc("listLifecycle", {})) as LifecycleListResult;
@@ -433,12 +438,12 @@ describe("settling thread trees", () => {
     harness.inspection.sdk.stub("projects.list", async () => {
       reads += 1;
       return projectsWith(
-        tree().map((thread) => (thread.id === "grandchild" && reads > 1 ? { ...thread, ...change } : thread)),
+        tree().map((thread) => (thread.id === "grandchild" && reads > 2 ? { ...thread, ...change } : thread)),
       );
     });
     await expect(harness.behavior.callRpc("settle", { threadId: "parent" })).rejects.toThrow("Thread tree changed");
-    // The whole list, then the tree's four threads by ID and each one's children.
-    expect(reads).toBe(6);
+    // The tree's IDs and rows, then its four threads by ID and each one's children.
+    expect(reads).toBe(7);
     await expect(harness.behavior.callRpc("listLifecycle", {})).resolves.toEqual({ rows: [] });
     expect(harness.inspection.sdk.callsTo("threads.stop")).toHaveLength(0);
   });
@@ -453,7 +458,7 @@ describe("settling thread trees", () => {
     const joining = projectThread({ id: "joining", parentThreadId: "parent", ...change });
     harness.inspection.sdk.stub("projects.list", async () => {
       reads += 1;
-      if (reads > 1) return projectsWith([...tree(), joining]);
+      if (reads > 2) return projectsWith([...tree(), joining]);
       return projectsWith(from ? [...tree(), { ...joining, ...from }] : tree());
     });
     await expect(harness.behavior.callRpc("settle", { threadId: "parent" })).rejects.toThrow("Thread tree changed");

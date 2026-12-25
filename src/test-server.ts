@@ -5,24 +5,84 @@ import plugin, { type StoredLifecycleRow } from "./server";
 import { deferred } from "./test-fixtures";
 import { GITHUB_PR_STATUS_PLUGIN_ID } from "./github-pr-status";
 
-// Default both SDK listings to the test's thread fixture. Host-boundary tests
+type Harness = ReturnType<typeof createHost>["harness"];
+type Threads = BbPluginApi["sdk"]["threads"];
+
+/**
+ * bb's tree lookups by ID over `load`'s threads. Like bb, descendants leave out
+ * archived and deleted threads but still return threads below an archived one,
+ * and ancestors include archived threads.
+ */
+export function stubThreadTrees(harness: Harness, load: () => ProjectThread[] | Promise<ProjectThread[]>) {
+  harness.inspection.sdk.stub(
+    "threads.experimental_listDescendants",
+    async ({ threadIds, includeArchived, includeHidden }: Parameters<Threads["experimental_listDescendants"]>[0]) => {
+      const all = (await load()).filter((thread) => thread.deletedAt === null);
+      return {
+        threads: threadIds
+          .filter((threadId) => all.some((thread) => thread.id === threadId))
+          .map((threadId) => {
+            const found = new Set([threadId]);
+            for (const id of found) {
+              for (const thread of all) if (thread.parentThreadId === id) found.add(thread.id);
+            }
+            return {
+              threadId,
+              descendantIds: all
+                .filter((thread) => thread.id !== threadId && found.has(thread.id))
+                .filter((thread) => includeArchived || thread.archivedAt === null)
+                .filter((thread) => includeHidden || thread.visibility === "visible")
+                .map((thread) => thread.id),
+            };
+          }),
+      };
+    },
+  );
+  harness.inspection.sdk.stub(
+    "threads.experimental_listAncestors",
+    async ({ threadIds }: Parameters<Threads["experimental_listAncestors"]>[0]) => {
+      const byId = new Map((await load()).map((thread) => [thread.id, thread]));
+      return {
+        threads: threadIds
+          .filter((threadId) => byId.has(threadId))
+          .map((threadId) => {
+            const found = new Set([threadId]);
+            let parentId = byId.get(threadId)!.parentThreadId;
+            while (parentId !== null && byId.has(parentId) && !found.has(parentId)) {
+              found.add(parentId);
+              parentId = byId.get(parentId)!.parentThreadId;
+            }
+            return { threadId, ancestorIds: [...found].slice(1) };
+          }),
+      };
+    },
+  );
+}
+
+// Default the SDK's listings to the test's thread fixture. Host-boundary tests
 // override them separately to reproduce visibility, paging and stale replies.
 export const createFakePluginHost = (options: Parameters<typeof createHost>[0]) => {
   const result = createHost(options);
+  const projectThreads = async () => {
+    const projects = await result.bb.sdk.projects.list({ include: "threads", includePersonal: true });
+    return projects.flatMap((p) => ("threads" in p ? p.threads : []));
+  };
+  stubThreadTrees(result.harness, projectThreads);
   if (!options?.sdk?.threads?.list) {
     result.harness.inspection.sdk.stub(
       "threads.list",
       async (args: Parameters<BbPluginApi["sdk"]["threads"]["list"]>[0]) => {
-        const projects = await result.bb.sdk.projects.list({ include: "threads", includePersonal: true });
-        const all = projects.flatMap((p) => ("threads" in p ? p.threads : []));
+        const all = await projectThreads();
         // bb 0.47 filters by id server-side; unknown ids are left out.
         const threads = all.filter(
           (thread) =>
             (!args?.threadIds || args.threadIds.includes(thread.id)) &&
-            (!args?.parentThreadId || thread.parentThreadId === args.parentThreadId),
+            (!args?.parentThreadId || thread.parentThreadId === args.parentThreadId) &&
+            (args?.hasParent !== false || thread.parentThreadId === null),
         );
         const offset = args?.offset ?? 0;
-        return threads.slice(offset, offset + (args?.limit ?? 100));
+        // Every bb response is a new copy, so a later change cannot reach an earlier read.
+        return threads.slice(offset, offset + (args?.limit ?? 100)).map((thread) => ({ ...thread }));
       },
     );
   }
