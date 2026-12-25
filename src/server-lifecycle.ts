@@ -15,6 +15,9 @@ export const LIFECYCLE_BACKFILLS_MIGRATION = `CREATE TABLE IF NOT EXISTS lifecyc
 // once more on installs that already ran the first.
 const SETTLED_CHILD_ROWS_BACKFILL = "settled-child-rows-v2";
 
+/** The most thread IDs bb accepts in one `threads.list` call. */
+const MAX_THREAD_IDS = 200;
+
 export interface StoredLifecycleRow {
   threadId: string;
   parkedAt?: number | null;
@@ -229,7 +232,7 @@ export function createServerLifecycle(ctx: ServerContext) {
   // visible rows in one call; only the paged thread endpoint includes helpers.
   // Use one source per read so an older project row cannot resurrect an archived
   // or deleted thread omitted from the newer thread list.
-  const loadPolicyThreads = async (includeHidden = false) => {
+  const loadPolicyThreads = async (includeHidden = false, { rootsOnly = false } = {}) => {
     if (!includeHidden) {
       const projects = await ctx.bb.sdk.projects.list({ include: "threads", includePersonal: true });
       return projects.flatMap((project) =>
@@ -244,7 +247,13 @@ export function createServerLifecycle(ctx: ServerContext) {
     // Same page size as port discovery; bb sets no upper bound on this list.
     const limit = 500;
     for (let offset = 0; ; offset += limit) {
-      const page = await ctx.bb.sdk.threads.list({ archived: false, includeHidden: true, limit, offset });
+      const page = await ctx.bb.sdk.threads.list({
+        archived: false,
+        includeHidden: true,
+        ...(rootsOnly && { hasParent: false }),
+        limit,
+        offset,
+      });
       for (const thread of page) {
         if (thread.archivedAt === null && thread.deletedAt === null) byId.set(thread.id, { ...thread });
         else byId.delete(thread.id);
@@ -278,7 +287,37 @@ export function createServerLifecycle(ctx: ServerContext) {
     return tree;
   };
 
-  const loadSettleTree = async (threadId: string) => settleTree(await loadPolicyThreads(true), threadId);
+  /**
+   * The rows of a thread's tree, in loadPolicyThreads(true)'s order, without
+   * listing every thread. `ancestors` adds the threads above it. Extra rows can
+   * be included: bb also returns threads below an archived one, which
+   * `settleTree` leaves out as it does for the full list.
+   */
+  const loadTreeThreads = async (threadId: string, { ancestors = false } = {}): Promise<CleanupThread[]> => {
+    const { threads } = ctx.bb.sdk;
+    const threadIds = [threadId];
+    const [below, above] = await Promise.all([
+      threads.experimental_listDescendants({ threadIds, includeHidden: true }),
+      ancestors ? threads.experimental_listAncestors({ threadIds }) : { threads: [] },
+    ]);
+    const ids = new Set([
+      threadId,
+      ...below.threads.flatMap((thread) => thread.descendantIds),
+      ...above.threads.flatMap((thread) => thread.ancestorIds),
+    ]);
+    // bb looks up at most 200 IDs per call, and separate calls would lose the
+    // order between them.
+    if (ids.size > MAX_THREAD_IDS) return loadPolicyThreads(true);
+    const rows = await threads.list({
+      threadIds: [...ids],
+      archived: false,
+      includeHidden: true,
+      limit: MAX_THREAD_IDS,
+    });
+    return rows.filter((thread) => thread.archivedAt === null && thread.deletedAt === null);
+  };
+
+  const loadSettleTree = async (threadId: string) => settleTree(await loadTreeThreads(threadId), threadId);
 
   // A child's own row that does not shelve it: none, an explicit Active, or a
   // snooze that has run out. A live snooze or a park is the user's choice.
@@ -373,6 +412,7 @@ export function createServerLifecycle(ctx: ServerContext) {
     loadPolicyThread,
     threadSignals,
     settleTree,
+    loadTreeThreads,
     loadSettleTree,
     backfillSettledChildRows,
     settleUnarchivedTree,

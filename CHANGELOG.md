@@ -4,7 +4,8 @@
 
 ### Changed
 
-- **Settle moves a thread sooner when you have many threads.** Settling read bb's whole thread list twice before the row moved. When no thread in the tree is pinned, the second read now covers only the threads being settled and their children. A thread that starts working, joins or leaves the tree, is pinned or is archived while you settle still stops the settle as before. Settling a pinned thread, or a tree of more than eight threads, still reads the whole list twice.
+- **Settle moves a thread sooner when you have many threads.** Settling read bb's whole thread list twice before the row moved. When no thread in the tree is pinned, the second read now covers only the threads being settled and their children. A thread that starts working, joins or leaves the tree, is pinned or is archived while you settle still stops the settle as before.
+- **Settle, Undo and Return to Active no longer slow down with the number of threads in bb.** Settle still read the whole thread list once, or twice for a pinned thread or a larger tree, to find the thread's children, and Undo and Return to Active read it once. They now ask bb for the thread's own tree. Settling a tree with a pinned thread reads the top-level threads once, to put the pins back in order if the settle fails, and a tree of more than 200 threads is still found through the whole list.
 
 ## [0.3.14] - 2026-11-21
 

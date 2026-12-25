@@ -3,7 +3,6 @@ import type { ServerContext, ServerHandlers } from "./server-context";
 import type { createServerLifecycle, StoredLifecycleRow, CleanupThread } from "./server-lifecycle";
 import type { createServerSettleCleanup } from "./server-settle-cleanup";
 import { randomUUID } from "node:crypto";
-import { threadTreeIds } from "./thread-tree";
 import { canPark } from "./lifecycle";
 import { threadStoredTitle } from "./inbox";
 import { sortPinnedThreads } from "./pinned-order";
@@ -25,6 +24,7 @@ export function createServerSettleActions(
     readOne,
     sameLifecycle,
     withThreadChanges,
+    loadTreeThreads,
     loadSettleTree,
     writeMany,
     publishLifecycleChanges,
@@ -83,16 +83,18 @@ export function createServerSettleActions(
 
   const handlers = {
     async settle({ threadId }) {
-      const allThreads = await loadPolicyThreads(true);
-      const ids = new Set(threadTreeIds(allThreads, threadId));
-      const tree = allThreads.filter((thread) => ids.has(thread.id));
-      if (!tree.some((thread) => thread.id === threadId)) throw new Error("Thread is no longer available");
+      const tree = await loadSettleTree(threadId);
+      const ids = new Set(tree.map((thread) => thread.id));
+      // Putting pins back after a failure needs bb's pinned order from before.
+      const roots = tree.some((thread) => thread.pinnedAt !== null)
+        ? await loadPolicyThreads(true, { rootsOnly: true })
+        : [];
       const { currentTree, now, previous, cleanupRows, cleanupOwner } = await withThreadChanges([...ids], async () => {
         const busy = tree.find((thread) => !canPark(threadSignals(thread)));
         if (busy) throw new Error(`Cannot settle while ${threadStoredTitle(busy)} is working or waiting for input`);
         const beforeRows = new Map(tree.map((thread) => [thread.id, readOne(thread.id)]));
         const pins = sortPinnedThreads(
-          allThreads.filter((thread) => thread.pinnedAt !== null && thread.parentThreadId === null),
+          roots.filter((thread) => thread.pinnedAt !== null && thread.parentThreadId === null),
         );
         const unpinned: CleanupThread[] = [];
         try {
@@ -224,7 +226,7 @@ export function createServerSettleActions(
         publishLifecycleChanges(restored);
         return { ok: true };
       }
-      const threads = await loadPolicyThreads(true);
+      const threads = await loadTreeThreads(threadId, { ancestors: true });
       const tree = settleTree(threads, threadId);
       const restoring = tree.filter((thread) => thread.id === threadId || readOne(thread.id)?.settledAt != null);
       ctx.db.transaction(() => {
