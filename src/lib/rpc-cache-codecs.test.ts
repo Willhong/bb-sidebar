@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ThreadLifecycleRow } from "../lifecycle";
 import { DEFAULT_SIDEBAR_SETTINGS } from "../sidebar-settings-values";
 import { decodeInboxOrder } from "./inbox-order-codec";
-import { decodeLifecycleCache, decodeLifecycleRows, lifecycleRowsCodec } from "./lifecycle-cache-codec";
+import { decodeLifecycleCache, lifecycleRowsCodec } from "./lifecycle-cache-codec";
 import { decodeSettingsCache } from "./settings-cache-codec";
 
 const oldSettings = {
@@ -115,27 +115,27 @@ describe("settings cache thread display", () => {
 
 describe("lifecycle cache codec", () => {
   it("round trips valid rows and drops unknown fields", () => {
-    expect(decodeLifecycleRows([row])).toEqual(new Map([["a", row]]));
-    expect(decodeLifecycleRows([{ ...row, unknown: true }])).toEqual(new Map([["a", row]]));
-    expect(decodeLifecycleRows([])).toEqual(new Map());
+    expect(decodeLifecycleCache([row])?.rows).toEqual(new Map([["a", row]]));
+    expect(decodeLifecycleCache([{ ...row, unknown: true }])?.rows).toEqual(new Map([["a", row]]));
+    expect(decodeLifecycleCache([])?.rows).toEqual(new Map());
   });
   it("fills the optional fields absent in older rows", () => {
-    expect(decodeLifecycleRows([{ threadId: "a", settledAt: null, snoozedUntil: null, snoozedAt: null }])).toEqual(
-      new Map([["a", { ...row, parkedAt: null, settledOverride: null }]]),
-    );
+    expect(
+      decodeLifecycleCache([{ threadId: "a", settledAt: null, snoozedUntil: null, snoozedAt: null }])?.rows,
+    ).toEqual(new Map([["a", { ...row, parkedAt: null, settledOverride: null }]]));
   });
   it("rejects missing required fields and wrong types", () => {
-    for (const input of [null, undefined, {}, "rows", [null]]) expect(decodeLifecycleRows(input)).toBeNull();
+    for (const input of [null, undefined, {}, "rows", [null]]) expect(decodeLifecycleCache(input)).toBeNull();
     for (const key of ["threadId", "settledAt", "snoozedUntil", "snoozedAt"]) {
-      expect(decodeLifecycleRows([{ ...row, [key]: undefined }])).toBeNull();
+      expect(decodeLifecycleCache([{ ...row, [key]: undefined }])).toBeNull();
     }
     for (const key of ["parkedAt", "settledAt", "snoozedUntil", "snoozedAt"]) {
-      for (const value of ["1", Infinity, NaN]) expect(decodeLifecycleRows([{ ...row, [key]: value }])).toBeNull();
+      for (const value of ["1", Infinity, NaN]) expect(decodeLifecycleCache([{ ...row, [key]: value }])).toBeNull();
     }
-    expect(decodeLifecycleRows([{ ...row, settledOverride: "parked" }])).toBeNull();
+    expect(decodeLifecycleCache([{ ...row, settledOverride: "parked" }])).toBeNull();
   });
   it("uses the last duplicate row", () => {
-    expect(decodeLifecycleRows([row, { ...row, parkedAt: 20 }])?.get("a")?.parkedAt).toBe(20);
+    expect(decodeLifecycleCache([row, { ...row, parkedAt: 20 }])?.rows.get("a")?.parkedAt).toBe(20);
   });
   it.each([499, 500, 501])("flags a %i-row legacy array when it may have reached the old cap", (length) => {
     const rows = Array.from({ length }, (_, i) => ({ ...row, threadId: String(i) }));
@@ -157,7 +157,7 @@ describe("lifecycle cache codec", () => {
       rows: [["a", null, 10, null, null, "active"], ["b", 20], ["c", null, null, 40, 30], ["d"]],
     });
     expect(lifecycleRowsCodec.decode(encoded)).toEqual({ rows, truncated: false });
-    expect(decodeLifecycleRows(JSON.parse(encoded))).toEqual(rows);
+    expect(decodeLifecycleCache(JSON.parse(encoded))?.rows).toEqual(rows);
   });
   it("keeps thousands of settled rows in a compact, complete cache", () => {
     const settled = Array.from({ length: 3_730 }, (_, i) => ({

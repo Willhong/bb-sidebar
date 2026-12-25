@@ -1,5 +1,5 @@
 import type { ThreadLifecycleRow } from "../lifecycle";
-import { MAX_CACHED_LIFECYCLE_ROWS, pruneLifecycleRows } from "./safe-storage";
+import { pruneLifecycleRows } from "./safe-storage";
 import type { StorageCodec } from "./storage-codec";
 
 const LEGACY_ROW_LIMIT = 500;
@@ -65,9 +65,7 @@ function decodeRows(values: unknown[], truncated: boolean, decode: typeof decode
     if (!row) return null;
     rows.set(row.threadId, row);
   }
-  if (rows.size <= MAX_CACHED_LIFECYCLE_ROWS) return { rows, truncated };
-  const kept = pruneLifecycleRows([...rows.values()]);
-  return { rows: new Map(kept.map((row) => [row.threadId, row])), truncated: true };
+  return { rows, truncated };
 }
 
 export function decodeLifecycleCache(input: unknown): LifecycleCache | null {
@@ -79,10 +77,6 @@ export function decodeLifecycleCache(input: unknown): LifecycleCache | null {
   const { v, truncated, rows } = input as { v?: unknown; truncated?: unknown; rows?: unknown };
   if (v !== 2 || typeof truncated !== "boolean" || !Array.isArray(rows)) return null;
   return decodeRows(rows, truncated, decodeCompactRow);
-}
-
-export function decodeLifecycleRows(input: unknown): ReadonlyMap<string, ThreadLifecycleRow> | null {
-  return decodeLifecycleCache(input)?.rows ?? null;
 }
 
 export const lifecycleRowsCodec: StorageCodec<LifecycleCache> = {
