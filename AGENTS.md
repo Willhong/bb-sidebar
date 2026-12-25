@@ -37,7 +37,10 @@ live again). Snoozed, Parked and Inactive-shelf threads stay live.
   among others) skip PR lookups for policy-settled threads; only
   `cannotAutoSettle` in `src/auto-settle.ts` can return them to Active. A
   full re-check is pending from server start and from each auto-settle
-  settings change until a pass completes; unanswered lookups retry each pass.
+  settings change until a pass completes; a policy-settled thread whose lookup
+  had no answer retries each pass. Ordinary passes also skip hidden roots and
+  workspaces with a recent "no PR" or "unavailable" answer that cannot move a
+  thread (`server-pull-request-answers`); a skipped workspace is `unknown`.
   With both rules off, no re-check pending and no policy-settled row, a pass
   returns before listing threads.
   New server jobs decide "settled" with `resolveRowShelf` or `resolveShelf`
@@ -148,6 +151,7 @@ Wired tests deliver invalidations through `flush()`; app tests use
 - `server-settle-cleanup`: cleanup previews, cleanup, and runtime reclaim.
 - `server-settle-actions`: tree settle, return to Active, and Undo snapshots.
 - `server-policy`: automatic settle passes and settings revisions.
+- `server-pull-request-answers`: which workspaces a settle pass looks up again.
 - `server-auto-archive`: archiving trees that stayed on Settled (off by default).
 - `server-rate-limits`: provider-limit reads, bb's queued retries of failed turns,
   and scheduled Continue queue actions.

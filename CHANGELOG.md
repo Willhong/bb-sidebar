@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Settle moves a thread sooner when you have many threads.** Settling read bb's whole thread list twice before the row moved. When no thread in the tree is pinned, the second read now covers only the threads being settled and their children. A thread that starts working, joins or leaves the tree, is pinned or is archived while you settle still stops the settle as before. Settling a pinned thread, or a tree of more than eight threads, still reads the whole list twice.
+- **Automatic settle asks GitHub about fewer workspaces.** The check every five minutes looked up the pull request of every workspace with a live thread. It now asks again only when the answer could settle a thread or is no longer recent: "no pull request" is reused for up to 15 minutes and an answer that could not be read for up to 30, both only while the workspace's threads have no new activity. Threads hidden from the sidebar are no longer looked up. A pull request opened outside bb can take up to 15 minutes instead of 5 to show on a row that is already on screen, or up to 30 if the last answer could not be read.
+
 ### Fixed
 
 - **Long thread lists no longer stall the app on every update.** Whenever any thread changed, even one on a closed shelf, every row's closed hover card had bb rebuild the full thread list, and every card was drawn again. With thousands of threads that held up typing and scrolling for a moment each time. The sidebar now reads the list once per update and draws only the rows whose thread, or a thread under it, changed. A hover card reads the list while it is open. Nothing looks different.
