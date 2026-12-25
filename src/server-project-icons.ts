@@ -475,5 +475,5 @@ export function createServerProjectIcons(ctx: ServerContext) {
     | "uploadProjectIcon"
   >;
 
-  return { resolveProjectIcon, clearProjectIconCache, defaultProjectHostIds, handlers };
+  return { resolveProjectIcon, clearProjectIconCache, publishProjectIconChange, defaultProjectHostIds, handlers };
 }
