@@ -48,6 +48,16 @@ function cannotAutoSettle(lifecycle: AutoSettleLifecycleState | null, thread: Au
   );
 }
 
+/** The thread's last activity, as both settle rules measure it. */
+export function autoSettleActivityAt(thread: AutoSettleThread): number {
+  return Math.max(thread.createdAt, thread.updatedAt, thread.latestAttentionAt);
+}
+
+/** Whether the inactivity rule would settle this thread, were no PR open. */
+export function isPastInactivityLimit(thread: AutoSettleThread, afterDays: number | null, now: number): boolean {
+  return afterDays !== null && autoSettleActivityAt(thread) < now - afterDays * DAY_MS;
+}
+
 /** Whether deciding this thread's policy state requires a PR lookup. */
 export function autoSettleNeedsPullRequest(
   lifecycle: AutoSettleLifecycleState | null,
@@ -112,7 +122,7 @@ export function decideAutoSettle({
   // state until the next evaluation can make a safe decision.
   if (pullRequest.outcome === "unknown") return "keep";
 
-  const activityAt = Math.max(thread.createdAt, thread.updatedAt, thread.latestAttentionAt);
+  const activityAt = autoSettleActivityAt(thread);
   let shouldSettle = false;
 
   if (pullRequest.outcome === "available") {
@@ -134,10 +144,10 @@ export function decideAutoSettle({
     }
   }
 
-  if (!shouldSettle && settings.afterDays !== null) {
+  if (!shouldSettle) {
     const hasOpenPullRequest =
       pullRequest.outcome === "available" && (pullRequest.state === "open" || pullRequest.state === "draft");
-    shouldSettle = !hasOpenPullRequest && activityAt < now - settings.afterDays * DAY_MS;
+    shouldSettle = !hasOpenPullRequest && isPastInactivityLimit(thread, settings.afterDays, now);
   }
 
   if (shouldSettle === isAutomaticallySettled) return "keep";
