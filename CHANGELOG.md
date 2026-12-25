@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **Automatic settle asks GitHub about fewer workspaces.** The check every five minutes looked up the pull request of every workspace with a live thread. It now asks again only when the answer could settle a thread or is no longer recent: "no pull request" is reused for up to 15 minutes and an answer that could not be read for up to 30, both only while the workspace's threads have no new activity. Threads hidden from the sidebar are no longer looked up. A pull request opened outside bb can take up to 15 minutes instead of 5 to show on a row that is already on screen.
+- **Automatic settle asks GitHub about fewer workspaces.** The check every five minutes looked up the pull request of every workspace with a live thread. It now asks again only when the answer could settle a thread or is no longer recent: "no pull request" is reused for up to 15 minutes and an answer that could not be read for up to 30, both only while the workspace's threads have no new activity. Threads hidden from the sidebar are no longer looked up. A pull request opened outside bb can take up to 15 minutes instead of 5 to show on a row that is already on screen, or up to 30 if the last answer could not be read.
 
 ## [0.3.14] - 2026-11-21
 

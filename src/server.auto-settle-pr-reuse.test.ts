@@ -123,6 +123,17 @@ describe("automatic settle reuses recent PR answers", () => {
     expect(await pass(15)).toEqual({ asked: ["env_thr"], changedThreadIds: ["thr"] });
   });
 
+  it("settles a thread within 30 minutes of an unreadable answer clearing", async () => {
+    let row: Row = unavailable;
+    const { pass } = await load([projectThread({ id: "thr", environmentId: "env_thr", ...overdue })], () => row);
+    expect(await pass(0)).toEqual({ asked: ["env_thr"], changedThreadIds: [] });
+    row = absent;
+    for (const minute of [5, 10, 15, 20, 25]) {
+      expect(await pass(minute)).toEqual({ asked: [], changedThreadIds: [] });
+    }
+    expect(await pass(30)).toEqual({ asked: ["env_thr"], changedThreadIds: ["thr"] });
+  });
+
   it.each([
     [
       "a failed call",
