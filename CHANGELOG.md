@@ -11,6 +11,7 @@
 ### Fixed
 
 - **Long thread lists no longer stall the app on every update.** Whenever any thread changed, even one on a closed shelf, every row's closed hover card had bb rebuild the full thread list, and every card was drawn again. With thousands of threads that held up typing and scrolling for a moment each time. The sidebar now reads the list once per update and draws only the rows whose thread, or a thread under it, changed. A hover card reads the list while it is open. Nothing looks different.
+- **Rows whose menu you opened no longer slow the list down.** Once opened, a row's right-click menu kept having bb rebuild the full thread list twice on every thread update, even after it closed.
 
 ## [0.3.14] - 2026-11-21
 

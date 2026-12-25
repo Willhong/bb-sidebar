@@ -199,6 +199,11 @@ export function useInboxChildrenByParent() {
   return useContext(InboxChildTreesContext)?.childrenByParentId ?? null;
 }
 
+/** The projects of bb's thread list; null outside the inbox. */
+export function useInboxProjects() {
+  return useContext(InboxEnvironmentContext)?.projects ?? null;
+}
+
 export function useInboxActions() {
   return useRequiredContext(InboxActionsContext);
 }

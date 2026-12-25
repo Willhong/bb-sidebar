@@ -1,8 +1,15 @@
-import { countDeleteCascade, useSidebarThreads } from "./bb-sdk";
+import { countDeleteCascade } from "./bb-sdk";
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { destructiveButtonClass, secondaryButtonClass } from "./settings-ui";
-import { useBbContext, useBbNavigate, useRpc, useSdk, type PluginSidebarThread } from "@get-bb/plugin-sdk/app";
+import {
+  useBbContext,
+  useBbNavigate,
+  useRpc,
+  useSdk,
+  type PluginSidebarProject,
+  type PluginSidebarThread,
+} from "@get-bb/plugin-sdk/app";
 import { errorDetail, toast } from "./lib/toast";
 import type { bbSidebarRpcContract } from "./contract";
 import { threadDisplayTitle } from "./inbox";
@@ -15,14 +22,15 @@ import { usePortalScopeProps } from "./lib/portal-scope";
  */
 export function DeleteThreadDialog({
   thread,
+  project,
   open,
   onOpenChange,
 }: {
   thread: PluginSidebarThread;
+  project: PluginSidebarProject | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { projects } = useSidebarThreads();
   const sdk = useSdk();
   const rpc = useRpc<typeof bbSidebarRpcContract>();
   const navigate = useBbNavigate();
@@ -31,7 +39,6 @@ export function DeleteThreadDialog({
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
 
-  const project = projects.find((candidate) => candidate.id === thread.projectId);
   const projectName = project && !project.isPersonal ? project.name : "Personal";
   const title = threadDisplayTitle(thread);
   // null while bb counts. bb also deletes archived descendants and lifecycle

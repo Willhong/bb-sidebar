@@ -1,7 +1,7 @@
 import { useThreadActions, useSidebarThreads } from "./bb-sdk";
 import { useRef, useState, type ReactNode } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
-import { useBbNavigate, useRpc, type PluginSidebarThread } from "@get-bb/plugin-sdk/app";
+import { useBbNavigate, useRpc, type PluginSidebarProject, type PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { errorDetail, toast } from "./lib/toast";
 import type { bbSidebarRpcContract } from "./contract";
 import { ParentThreadMenu } from "./ParentThreadMenu";
@@ -12,6 +12,7 @@ import { Icon, type IconName } from "./components/Icon";
 import { cn } from "./lib/utils";
 import { usePortalScopeProps } from "./lib/portal-scope";
 import { ProjectActions } from "./ProjectContextMenu";
+import { useInboxProjects } from "./InboxContext";
 import {
   canParkThread,
   formatSnoozeWakeTime,
@@ -45,13 +46,27 @@ export function RowContextMenu({ children, ...props }: RowContextMenuProps) {
       }}
     >
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
-      {activated ? <RowMenuContents {...props} /> : null}
+      {activated ? <RowMenu {...props} /> : null}
     </ContextMenu.Root>
   );
 }
 
+/**
+ * The contents outlive the open menu, for its dialogs. In the inbox they take
+ * the projects from there: bb rebuilds its whole thread list for each reader.
+ */
+function RowMenu(props: Omit<RowContextMenuProps, "children">) {
+  const projects = useInboxProjects();
+  return projects ? <RowMenuContents {...props} projects={projects} /> : <RowMenuOutsideInbox {...props} />;
+}
+
+function RowMenuOutsideInbox(props: Omit<RowContextMenuProps, "children">) {
+  return <RowMenuContents {...props} projects={useSidebarThreads().projects} />;
+}
+
 function RowMenuContents({
   thread,
+  projects,
   canSnooze = false,
   canArchive = true,
   snoozePresets = [],
@@ -62,7 +77,7 @@ function RowMenuContents({
   onUnsettle,
   onWake,
   onRename,
-}: Omit<RowContextMenuProps, "children">) {
+}: Omit<RowContextMenuProps, "children"> & { projects: readonly PluginSidebarProject[] }) {
   const actions = useThreadActions(thread, {
     keys: [
       "bb--core/split",
@@ -83,7 +98,6 @@ function RowMenuContents({
     if (!entry && key === "split") return navigate.toThread(thread.id, { split: true });
     return entry?.action.run();
   };
-  const { projects, threads } = useSidebarThreads();
   const project = projects.find((project) => project.id === thread.projectId);
   const portalScope = usePortalScopeProps();
   const rpc = useRpc<typeof bbSidebarRpcContract>();
@@ -96,7 +110,7 @@ function RowMenuContents({
   // Archive takes the children with it, and bb leaves every idle one's agent
   // session loaded. Release them alongside the archive. Working children are
   // skipped, so this never interrupts a turn archive itself would not.
-  const archive = () => {
+  const archive = (threads: readonly PluginSidebarThread[]) => {
     void run("archive");
     const threadIds = [
       thread.id,
@@ -237,9 +251,7 @@ function RowMenuContents({
               <Separator />
               <CopySubmenu thread={thread} onCopyLink={() => void run("copyLink")} />
               <Separator />
-              <Item disabled={!canArchive} onSelect={archive}>
-                Archive
-              </Item>
+              <ArchiveItem disabled={!canArchive} onArchive={archive} />
               <Item destructive onSelect={() => setConfirmingDelete(true)}>
                 Delete
               </Item>
@@ -247,11 +259,32 @@ function RowMenuContents({
           </ContextMenu.Portal>
         )}
       </ProjectActions>
-      <DeleteThreadDialog thread={thread} open={confirmingDelete} onOpenChange={setConfirmingDelete} />
+      <DeleteThreadDialog
+        thread={thread}
+        project={project}
+        open={confirmingDelete}
+        onOpenChange={setConfirmingDelete}
+      />
       {onSnooze ? (
         <SnoozePickerDialog open={pickingSnooze} onOpenChange={setPickingSnooze} onSnooze={onSnooze} />
       ) : null}
     </>
+  );
+}
+
+/** Reads the thread list itself, so only an open menu does. */
+function ArchiveItem({
+  disabled,
+  onArchive,
+}: {
+  disabled: boolean;
+  onArchive: (threads: readonly PluginSidebarThread[]) => void;
+}) {
+  const { threads } = useSidebarThreads();
+  return (
+    <Item disabled={disabled} onSelect={() => onArchive(threads)}>
+      Archive
+    </Item>
   );
 }
 

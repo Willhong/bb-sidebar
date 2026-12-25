@@ -239,6 +239,37 @@ describe("what a row shows after an update", () => {
     expect((await updateThread("c", { updatedAt: 501 })).listBuilds).toBe(1);
   });
 
+  it("stops reading bb's list for a row's menu once the menu closes", async () => {
+    show(family());
+    await ready();
+    const link = rowLinks().find((entry) => entry.dataset.sidebarThreadId === "a")!;
+    fireEvent.contextMenu(link);
+    const menu = await screen.findByRole("menu", { name: "Thread actions" });
+    expect((await updateThread("c", { updatedAt: 500 })).listBuilds).toBeGreaterThan(1);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "Thread actions" })).toBeNull());
+    fireEvent.keyDown(link, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
+    expect(await updateThread("c", { updatedAt: 501 })).toEqual({ listBuilds: 1, drawnRows: ["c"] });
+  });
+
+  it("keeps an opened menu's project and delete dialog current", async () => {
+    show(family());
+    await ready();
+    fireEvent.contextMenu(rowLinks().find((entry) => entry.dataset.sidebarThreadId === "a")!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete thread?" });
+    expect(within(dialog).getByText("bb")).toBeDefined();
+    await publish(() => {
+      snapshot = {
+        projects: [project("proj_1", "bb renamed"), project("proj_2", "Docs")],
+        threads: snapshot.threads.map((entry) => (entry.id === "a" ? { ...entry, title: "Renamed a" } : entry)),
+      };
+    });
+    expect(within(dialog).getByText("bb renamed")).toBeDefined();
+    expect(within(dialog).getByText("Renamed a")).toBeDefined();
+  });
+
   it("follows project renames on cards and on children from another project", async () => {
     show(family());
     await ready();
