@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
@@ -19,6 +20,9 @@ export default defineConfig({
     ],
   },
   test: {
+    // 17 workers, the default on 18 cores, peaked at 10 GB; agents often run this beside other builds.
+    // VITEST_MAX_WORKERS or --maxWorkers raises it.
+    maxWorkers: Math.max(1, Math.min(6, availableParallelism() - 1)),
     projects: [
       {
         extends: true,
