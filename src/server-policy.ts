@@ -173,13 +173,12 @@ export function createServerPolicy(
     if (policyEvaluation !== null) return policyEvaluation;
     const startedAtRevision = policySettingsRevision;
     const evaluation = (async () => {
-      const settingsRevision = policySettingsRevision;
       const fullRecheck = fullRecheckPending;
       const rechecks = (threadId: string) => fullRecheck || unansweredThreadIds.has(threadId);
       let unanswered = new Set<string>();
       // Only a completed pass at the rules it read updates either record.
       const finishRecheck = () => {
-        if (settingsRevision !== policySettingsRevision) return;
+        if (startedAtRevision !== policySettingsRevision) return;
         if (fullRecheck) fullRecheckPending = false;
         unansweredThreadIds = unanswered;
       };
@@ -282,7 +281,7 @@ export function createServerPolicy(
       );
       // Settings can change while PRs or ports are loading. The queued pass
       // uses the latest rules; this older pass must not move or stop threads.
-      if (settingsRevision !== policySettingsRevision || changes.length === 0) {
+      if (startedAtRevision !== policySettingsRevision || changes.length === 0) {
         finishRecheck();
         return backfilled;
       }
@@ -303,7 +302,7 @@ export function createServerPolicy(
         changes.flatMap((change) => (change.decision === "settle" ? [change.threadId] : [])),
         async (threadId) => {
           await reclaimThreadResources(threadId, byId.get(threadId), cleanupRows.get(threadId), undefined, (thread) => {
-            if (settingsRevision === policySettingsRevision) return true;
+            if (startedAtRevision === policySettingsRevision) return true;
             const current = readSidebarSettings();
             // A changed rule may return this thread to Active. Only finish its
             // reclaim if it still qualifies under the new rules.
@@ -358,14 +357,10 @@ export function createServerPolicy(
   };
 
   const evaluatePoliciesForClient = (): Promise<string[]> => {
-    if (
-      policyEvaluation === null &&
-      lastCompletedPolicyAt &&
-      Date.now() - lastCompletedPolicyAt < CLIENT_POLICY_COOLDOWN_MS
-    ) {
+    if (policyEvaluation === null && Date.now() - lastCompletedPolicyAt < CLIENT_POLICY_COOLDOWN_MS) {
       return Promise.resolve([]);
     }
-    const run = policyEvaluation ?? evaluatePolicies();
+    const run = evaluatePolicies();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => resolve([]), CLIENT_POLICY_WAIT_MS);
       void run.then(
