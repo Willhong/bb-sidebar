@@ -57,9 +57,9 @@ function commands(docker: () => string = () => "") {
       return {
         stdout:
           args[0] === "eww"
-            ? "node app.js BB_THREAD_ID=thr_owner PATH=/bin"
-            : args.includes("lstart=")
-              ? "Sat Oct  3 12:29:38 2026\n"
+            ? "123 node app.js BB_THREAD_ID=thr_owner PATH=/bin"
+            : args.includes("pid=,lstart=")
+              ? "123 Sat Oct  3 12:29:38 2026\n"
               : args.includes("pid=,ppid=")
                 ? "123 1\n"
                 : "123 node app.js\n456 node /opt/bb-app/server/dist/index.js",
@@ -118,6 +118,31 @@ describe("host port scan", () => {
     ]);
   });
 
+  it("asks ps about all listeners at once, not once per process", async () => {
+    const pids = Array.from({ length: 150 }, (_, index) => 1000 + index);
+    const listening = pids.map((pid) => `node ${pid} u 1u IPv4 0x1 0t0 TCP 127.0.0.1:${pid} (LISTEN)`).join("\n");
+    processTable(
+      `${HEADER}${listening}\n`,
+      Object.fromEntries(
+        pids.map((pid) => [
+          pid,
+          { ppid: 1, args: `node ${pid}.js`, cwd: "/workspace/app", env: `BB_THREAD_ID=thr_${pid}` },
+        ]),
+      ),
+    );
+    const { ports } = await harness.experimental_call("scan", { roots });
+    expect(ports.map(({ pid, ownerThreadId }) => [pid, ownerThreadId])).toEqual(pids.map((pid) => [pid, `thr_${pid}`]));
+    expect(ports.every((port) => port.processStartedAt === "Sat Oct  3 12:29:38 2026")).toBe(true);
+    // 100 pids per call: commands, parents, environments and start times, two calls each.
+    expect(mocks.run.mock.calls.filter(([command]) => command === "ps")).toHaveLength(8);
+  });
+
+  it("says a platform cannot be scanned instead of failing", async () => {
+    mocks.platform.mockReturnValue("win32");
+    expect(await harness.experimental_call("scan", { roots })).toEqual({ ports: [], unsupported: true });
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
+
   it("propagates cancellation instead of returning a partial scan", async () => {
     const controller = new AbortController();
     commands(() => {
@@ -169,7 +194,7 @@ function processTable(listening: string, table: Record<number, Process>, psFailu
       if (!row) return [];
       if (args.includes("pid=,ppid=")) return row.ppid === undefined ? [] : [`${pid} ${row.ppid}`];
       if (args.includes("pid=,args=")) return row.args === undefined ? [] : [`${pid} ${row.args}`];
-      return [args[0] === "eww" ? `${row.args} ${row.env ?? ""}` : "Sat Oct  3 12:29:38 2026"];
+      return [`${pid} ${args[0] === "eww" ? `${row.args} ${row.env ?? ""}` : "Sat Oct  3 12:29:38 2026"}`];
     });
     // Like ps: exit 1 without output when none of the pids exist.
     if (!rows.length) throw Object.assign(new Error("ps exited 1"), { code: 1, stdout: "", stderr: "" });
@@ -195,7 +220,7 @@ describe("host port scan and the agent's own process", () => {
     expect(psCalls("pid=,args=").map((args) => args[args.indexOf("-p") + 1])).toEqual(["789,123", "700"]);
     // The agent is dropped before its environment or start time is read.
     expect(psCalls("eww").map((args) => args[args.indexOf("-p") + 1])).toEqual(["123"]);
-    expect(psCalls("lstart=").map((args) => args[args.indexOf("-p") + 1])).toEqual(["123"]);
+    expect(psCalls("pid=,lstart=").map((args) => args[args.indexOf("-p") + 1])).toEqual(["123"]);
   });
 
   it("keeps a server reparented to launchd without looking its parent up", async () => {

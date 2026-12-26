@@ -39,6 +39,8 @@ export const portScanContract = defineRpcContract({
   scan: {
     input: z.object({ roots: z.array(rootSchema).max(10000) }),
     output: z.object({
+      /** This machine's platform cannot be scanned; asking again would not change that. */
+      unsupported: z.boolean().optional(),
       ports: z.array(
         openPortSchema.extend({
           environmentId: z.string(),

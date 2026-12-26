@@ -39,6 +39,8 @@ export function createPortDiscovery(bb: BbPluginApi) {
   const pending = new Map<string, Promise<OpenPort[]>>();
   let generation = 0;
   const failures = new Map<string, { attempts: number; retryAt: number }>();
+  // Hosts whose platform has no port scan. That lasts, so unlike a failure it is not retried until a reload.
+  const unsupportedHosts = new Set<string>();
 
   async function scan(environmentIds: readonly string[], report: (id: string, ports: OpenPort[]) => void) {
     const requested = new Set(environmentIds);
@@ -76,7 +78,7 @@ export function createPortDiscovery(bb: BbPluginApi) {
       for (const { environmentId } of roots) {
         if (requested.has(environmentId)) found.set(environmentId, []);
       }
-      if (Date.now() >= (failures.get(hostId)?.retryAt ?? 0)) {
+      if (!unsupportedHosts.has(hostId) && Date.now() >= (failures.get(hostId)?.retryAt ?? 0)) {
         try {
           const result = await host.call(
             "scan",
@@ -87,6 +89,7 @@ export function createPortDiscovery(bb: BbPluginApi) {
             },
           );
           failures.delete(hostId);
+          if (result.unsupported) unsupportedHosts.add(hostId);
           for (const { environmentId: owner, ...port } of result.ports) found.get(owner)?.push(port);
         } catch (error) {
           controller.signal.throwIfAborted();

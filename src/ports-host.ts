@@ -31,11 +31,11 @@ async function run(command: string, args: string[], signal: AbortSignal): Promis
   }
 }
 
+const canScanPorts = () => platform() === "darwin" || platform() === "linux";
+
 async function scanPorts(roots: PortRoot[], signal: AbortSignal) {
   if (!roots.length) return { ports: [] };
-  if (platform() !== "darwin" && platform() !== "linux") {
-    throw new Error("Port discovery requires macOS or Linux");
-  }
+  if (!canScanPorts()) throw new Error("Port discovery requires macOS or Linux");
   const canonicalRoots = await Promise.all(
     roots.map(async (root) => ({
       ...root,
@@ -80,40 +80,6 @@ async function scanPorts(roots: PortRoot[], signal: AbortSignal) {
     }
   }
   const ports = new Map<string, OpenPort & { environmentId: string }>();
-  const ownerByPid = new Map<number, string | undefined>();
-  const startByPid = new Map<number, string | undefined>();
-  async function processStart(pid: number): Promise<string | undefined> {
-    if (startByPid.has(pid)) return startByPid.get(pid);
-    let startedAt: string | undefined;
-    try {
-      const value = (await run("ps", ["-p", String(pid), "-o", "lstart="], signal)).trim();
-      if (Number.isFinite(Date.parse(value))) startedAt = value;
-    } catch (error) {
-      if (signal.aborted) throw error;
-    }
-    startByPid.set(pid, startedAt);
-    return startedAt;
-  }
-  async function ownerThread(pid: number): Promise<string | undefined> {
-    if (ownerByPid.has(pid)) return ownerByPid.get(pid);
-    let owner: string | undefined;
-    try {
-      if (platform() === "linux") {
-        owner = threadIdFromEnvironment(await readFile(`/proc/${pid}/environ`, "utf8"), "nul");
-      } else {
-        const command = commands.get(pid);
-        if (command) {
-          const full = await run("ps", ["eww", "-p", String(pid), "-o", "command="], signal);
-          owner = threadIdFromEnvironment(macProcessEnvironment(command, full), "space");
-        }
-      }
-    } catch (error) {
-      if (signal.aborted) throw error;
-      // Missing metadata means workspace-only attribution.
-    }
-    ownerByPid.set(pid, owner);
-    return owner;
-  }
   async function psRows(args: string[]): Promise<string> {
     try {
       return await run("ps", args, signal);
@@ -170,6 +136,47 @@ async function scanPorts(roots: PortRoot[], signal: AbortSignal) {
     }
     return found;
   }
+  /** Reads one column for many processes with one `ps` per 100 pids, instead of one per process. */
+  async function psByPid(pids: number[], options: string[], column: string): Promise<Map<number, string>> {
+    const rows = new Map<number, string>();
+    for (let start = 0; start < pids.length; start += 100) {
+      try {
+        const output = await run(
+          "ps",
+          [...options, "-p", pids.slice(start, start + 100).join(","), "-o", `pid=,${column}=`],
+          signal,
+        );
+        for (const [pid, value] of parseProcessCommands(output)) rows.set(pid, value);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        // Missing metadata means workspace-only attribution.
+      }
+    }
+    return rows;
+  }
+  async function ownerThreads(pids: number[]): Promise<Map<number, string>> {
+    const owners = new Map<number, string>();
+    const keep = (pid: number, owner: string | undefined) => {
+      if (owner) owners.set(pid, owner);
+    };
+    if (platform() === "linux") {
+      await Promise.all(
+        pids.map(async (pid) => {
+          try {
+            keep(pid, threadIdFromEnvironment(await readFile(`/proc/${pid}/environ`, "utf8"), "nul"));
+          } catch {
+            /* Exited or inaccessible. */
+          }
+        }),
+      );
+      return owners;
+    }
+    const known = pids.filter((pid) => commands.has(pid));
+    for (const [pid, full] of await psByPid(known, ["eww"], "command")) {
+      keep(pid, threadIdFromEnvironment(macProcessEnvironment(commands.get(pid)!, full), "space"));
+    }
+    return owners;
+  }
   /** The agent itself, and any process whose parent could not be read. */
   async function pidsToLeaveOut(pids: number[]): Promise<Set<number>> {
     const leaveOut = new Set<number>();
@@ -210,10 +217,13 @@ async function scanPorts(roots: PortRoot[], signal: AbortSignal) {
     return cwd && attribute(cwd, canonicalRoots) ? [{ listener, cwd }] : [];
   });
   const leaveOut = await pidsToLeaveOut([...new Set(candidates.map(({ listener }) => listener.pid))]);
-  for (const { listener, cwd } of candidates) {
-    if (leaveOut.has(listener.pid)) continue;
-    const ownerThreadId = await ownerThread(listener.pid);
-    const processStartedAt = ownerThreadId ? await processStart(listener.pid) : undefined;
+  const shown = candidates.filter(({ listener }) => !leaveOut.has(listener.pid));
+  const owners = await ownerThreads([...new Set(shown.map(({ listener }) => listener.pid))]);
+  const starts = await psByPid([...owners.keys()], [], "lstart");
+  for (const { listener, cwd } of shown) {
+    const ownerThreadId = owners.get(listener.pid);
+    const startedAt = starts.get(listener.pid)?.trim();
+    const processStartedAt = startedAt && Number.isFinite(Date.parse(startedAt)) ? startedAt : undefined;
     add(cwd, {
       ...listener,
       source: "process",
@@ -294,6 +304,7 @@ export default experimental_defineHostEntry({
       };
     },
     async scan({ roots }, { signal }) {
+      if (!canScanPorts()) return { ports: [], unsupported: true };
       return scanPorts(roots, signal);
     },
     async pullRequests({ urls }, { signal }) {
